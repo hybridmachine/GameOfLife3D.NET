@@ -11,11 +11,12 @@ GameOfLife3D.NET is a .NET 10 cross-platform desktop port of the GameOfLife3D Ty
 ```bash
 dotnet build                                     # Debug build
 dotnet run --project src/GameOfLife3D.NET/       # Run
+dotnet test                                      # Run the unit tests (a few seconds)
 dotnet build --configuration Release             # Self-contained single-file Release
 dotnet publish src/GameOfLife3D.NET/ -c Release  # Publish single-file exe
 ```
 
-No test project. `RuntimeIdentifier` auto-detects `win-x64` / `linux-x64` / `osx-arm64`. `AllowUnsafeBlocks` is on for OpenGL interop. `DpiHelper` P/Invokes `user32.dll` on Windows and falls back to 1.0 elsewhere. Video recording requires an `ffmpeg` binary on `PATH` (or common macOS/Linux install paths) — it is detected at startup and is **not** bundled.
+Tests live in `tests/GameOfLife3D.NET.Tests/` (xunit.v3 on Microsoft.Testing.Platform, which `global.json` opts `dotnet test` into). They need no window or GL context: `Renderer3D.CreateWithoutGL` tracks instance data without drawing. Drawing, shaders, ImGui and real input are not covered. `RuntimeIdentifier` auto-detects `win-x64` / `linux-x64` / `osx-arm64`. `AllowUnsafeBlocks` is on for OpenGL interop. `DpiHelper` P/Invokes `user32.dll` on Windows and falls back to 1.0 elsewhere. Video recording requires an `ffmpeg` binary on `PATH` (or common macOS/Linux install paths) — it is detected at startup and is **not** bundled.
 
 ## macOS Signing & Notarization
 

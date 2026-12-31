@@ -81,6 +81,17 @@ public sealed class Renderer3D : IDisposable
         _gl = gl;
     }
 
+    /// <summary>
+    /// Creates a renderer that tracks instance data but can't draw, so tests
+    /// can exercise rebuilds and editing without a window or GL context.
+    /// </summary>
+    internal static Renderer3D CreateWithoutGL(int maxInstances)
+    {
+        var instances = new InstancedCellRenderer(null!);
+        instances.AllocateInstances(maxInstances);
+        return new Renderer3D(null!) { _instancedRenderer = instances };
+    }
+
     public void Initialize()
     {
         _cubeShader = ShaderProgram.FromEmbeddedResources(_gl, "cube.vert", "cube.frag");

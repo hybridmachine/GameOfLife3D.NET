@@ -264,7 +264,7 @@ public sealed class CameraController
         _viewMatrix = Matrix4x4.CreateLookAt(position, lookAt, upVector);
     }
 
-    private void OnKeyDown(IKeyboard keyboard, Key key, int scancode)
+    internal void OnKeyDown(IKeyboard keyboard, Key key, int scancode)
     {
         _keysDown.Add(key);
         if (!_imGuiWantsKeyboard && IsCameraControlKey(key) && (key != Key.R || IsRaiseKeyAvailable()))

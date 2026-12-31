@@ -26,6 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="GameOfLife3D.NET.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Shaders\*.vert" />
     <EmbeddedResource Include="Shaders\*.frag" />
     <EmbeddedResource Include="Shaders\*.glsl" />
