@@ -202,7 +202,7 @@ public sealed class FfmpegEncoder : IVideoEncoder
         lock (_stderrTail) return _stderrTail.ToString();
     }
 
-    private static string BuildArgs(VideoCodec codec, int w, int h, int fps, string output)
+    internal static string BuildArgs(VideoCodec codec, int w, int h, int fps, string output)
     {
         // Common input: raw RGBA frames on stdin. Matches PostProcessPipeline.ReadFinalPixels output exactly.
         string input = $"-y -hide_banner -loglevel warning -f rawvideo -pix_fmt rgba -s {w}x{h} -r {fps} -i -";

@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/GameOfLife3D.NET/GameOfLife3D.NET.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GameOfLife3D.NET.Tests/GameOfLife3D.NET.Tests.csproj" />
+  </Folder>
 </Solution>

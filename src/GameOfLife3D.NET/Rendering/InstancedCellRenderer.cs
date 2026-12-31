@@ -43,8 +43,7 @@ public sealed class InstancedCellRenderer : IDisposable
 
     public void Initialize(int maxInstances = 4_000_000)
     {
-        _maxInstances = maxInstances;
-        _instanceBuffer = new InstanceData[maxInstances];
+        AllocateInstances(maxInstances);
 
         _meshes[CellShape.Cube] = new CubeMesh(_gl);
         _meshes[CellShape.BeveledCube] = new BeveledCubeMesh(_gl);
@@ -69,6 +68,13 @@ public sealed class InstancedCellRenderer : IDisposable
 
         foreach (var mesh in _meshes.Values)
             BindInstanceAttributesToVAO(mesh.Vao);
+    }
+
+    /// <summary>Allocates the CPU-side instance buffer, which needs no GL context.</summary>
+    internal void AllocateInstances(int maxInstances)
+    {
+        _maxInstances = maxInstances;
+        _instanceBuffer = new InstanceData[maxInstances];
     }
 
     private unsafe void BindInstanceAttributesToVAO(uint vao)
