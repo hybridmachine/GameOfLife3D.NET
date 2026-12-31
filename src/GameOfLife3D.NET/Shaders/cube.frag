@@ -39,15 +39,8 @@ void main()
     if (uClipEnabled && vWorldPosition.y > uClipY)
         discard;
 
-    // Preview cells (GenerationT < 0)
-    bool isPreview = vGenerationT < 0.0;
-
     vec3 baseColor;
-    if (isPreview)
-    {
-        baseColor = vec3(0.0, 1.0, 0.7);
-    }
-    else if (uColorCycling)
+    if (uColorCycling)
     {
         baseColor = computeGradientColor(vWorldPosition.y, uMinY, uMaxY, uTime);
     }
@@ -62,7 +55,7 @@ void main()
     float diffuse = max(dot(normal, normalize(uLightDir)), 0.0) * 0.6;
     vec3 lit = baseColor * (ambient + diffuse);
 
-    float alpha = isPreview ? 0.3 : 1.0;
+    float alpha = 1.0;
 
     // Generation fade-in
     if (uFadeGeneration >= 0.0 && abs(vGenerationT - uFadeGeneration) < 0.5)
@@ -73,7 +66,6 @@ void main()
     {
         float fogFactor = clamp((vViewDistance - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         lit = mix(lit, uFogColor, fogFactor);
-        if (isPreview) alpha = mix(alpha, 0.0, fogFactor);
     }
 
     FragColor = vec4(lit, alpha * uGlobalAlpha);

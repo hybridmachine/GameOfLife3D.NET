@@ -48,8 +48,7 @@ Program.cs → App.cs (orchestrator, ~870 lines: window/input/loop, mode toggles
     │   └── FlythroughPath/Generator/CatmullRomSpline → Cinematic camera path
     ├── CinematicController.cs        → Auto flythrough mode
     ├── Editing/
-    │   ├── EditingController.cs      → Interactive cell paint/erase on gen 0
-    │   └── GridRayCaster.cs          → Mouse-ray → grid cell hit test
+    │   └── EditingController.cs      → Gen 0 strokes, undo, tower regrowth (no UI)
     ├── Rendering/Renderer3D.cs       → Frame coordinator
     │   ├── InstancedCubeRenderer     → 4M-instance VBO, BufferSubData uploads
     │   ├── BeveledCubeMesh/CubeMesh  → Two cube LODs (beveled below 150k cells)
@@ -75,6 +74,7 @@ Program.cs → App.cs (orchestrator, ~870 lines: window/input/loop, mode toggles
     │   ├── ModelExporter.cs          → Mesh export
     │   └── FileDialogHelper.cs       → NativeFileDialog wrapper
     └── UI/ImGuiUI.cs (~1600 lines: control panel, dialogs)
+        ├── DrawingPad / PadView      → Gen 0 drawing window + its zoom/pan math
         ├── TimelineBar / StatusBar / PatternPreview
         ├── Theme / Icons / UIHelpers / UILayoutMetrics
         └── DpiHelper                 → System DPI for ImGui font + style scale
@@ -88,7 +88,8 @@ Program.cs → App.cs (orchestrator, ~870 lines: window/input/loop, mode toggles
 - **Embedded assets**: `resources/2k_stars_milky_way.jpg` (skybox), `resources/patterns/*.rle`, and `Fonts/fa-solid-900.ttf` are linked into the assembly via `EmbeddedResource Link=...` in the .csproj.
 - **Instance buffer**: pre-allocated 4M-cell VBO; `BufferSubData` per upload; dirty flags on `Renderer3D` (`_lastDisplayStart/End`, `_lastGenerationCount`) avoid redundant GPU uploads.
 - **LOD threshold**: beveled cubes render as plain cubes above 150k instances (`BeveledCubeMeshThreshold`). Above 500k, the renderer also swaps the other high-poly shapes for cheaper ones (sphere→icosahedron, capsule→octahedron, dodecahedron→cube via `CellMeshGeometryFactory.ResolveRenderShape`), skips the reflective floor pass, and drops bloom to 1/8-res/4-pass — keep these consumers of `CellMeshGeometryFactory.BeveledCubeRenderFallbackThreshold` in sync. Below 500k the reflection pass also auto-steps its resolution down at 100k/250k instances and always renders reflections with the plain cube mesh.
-- **Input arbitration**: `ImGui.GetIO().WantCaptureMouse/WantCaptureKeyboard` is checked before camera, edit, and cinematic controllers consume input.
+- **Input arbitration**: `ImGui.GetIO().WantCaptureMouse/WantCaptureKeyboard` gate the camera, and `WantCaptureKeyboard` gates `App`'s keyboard shortcuts, except cinematic mode (P, Esc) and recording (Ctrl+R), which run regardless. The drawing pad takes pointer input through its own ImGui items.
+- **Live sculpting**: an edit to gen 0 drops every later generation, so while the drawing pad is open `EditingController.Update` regrows the tower to `TargetHeight` (its height when the pad opened, at least 50, raised as play adds generations). Each frame spends up to `GrowthBudget` (8 ms) on this and the next frame continues, so on large grids the top can be missing during a stroke; recording lifts the limit so every frame has the full tower. Rebuilds are synchronous while the pad is open (`Renderer3D.ForceSynchronousRebuilds`): above 250k cells they normally run in the background, and each brush move would restart that work before its result could be shown. Cinematic mode sets a drawing aside when it starts (`SetDrawingAside`) and puts it back with its undo history when it ends (`RestoreDrawing`).
 - **Wireframe**: same instance buffer, `glPolygonMode(GL_LINE)` + `glPolygonOffset` to avoid z-fighting.
 - **Generation labels**: world-to-screen projection then `ImGui.GetForegroundDrawList().AddText()` — they live in the ImGui overlay, not the GL scene.
 - **DPI scaling**: derived from `framebuffer / window` size ratio with `DpiHelper.GetSystemDpiScale()` fallback; applied to ImGui font atlas and style.

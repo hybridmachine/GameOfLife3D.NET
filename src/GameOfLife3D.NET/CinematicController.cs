@@ -1,5 +1,6 @@
 using System.Numerics;
 using GameOfLife3D.NET.Camera;
+using GameOfLife3D.NET.Editing;
 using GameOfLife3D.NET.Engine;
 using GameOfLife3D.NET.Rendering;
 using GameOfLife3D.NET.UI;
@@ -36,6 +37,7 @@ public sealed class CinematicController
     private readonly Renderer3D _renderer;
     private readonly PatternLoader _patternLoader;
     private readonly PatternLibrary _patternLibrary;
+    private readonly EditingController _editor;
 
     private bool _isActive;
     private double _cycleStartTime;
@@ -64,7 +66,8 @@ public sealed class CinematicController
         ImGuiUI ui,
         Renderer3D renderer,
         PatternLoader patternLoader,
-        PatternLibrary patternLibrary)
+        PatternLibrary patternLibrary,
+        EditingController editor)
     {
         _engine = engine;
         _camera = camera;
@@ -72,6 +75,7 @@ public sealed class CinematicController
         _renderer = renderer;
         _patternLoader = patternLoader;
         _patternLibrary = patternLibrary;
+        _editor = editor;
     }
 
     public void Start(double currentTime)
@@ -87,6 +91,7 @@ public sealed class CinematicController
         _savedRule = (_engine.BirthRule, _engine.SurvivalRule);
         _lastShapeIndex = Array.IndexOf(AllCellShapes, _renderer.Settings.Shape);
         _ui.Pause();
+        _editor.SetDrawingAside();
         StartNewCycle(currentTime);
     }
 
@@ -122,7 +127,7 @@ public sealed class CinematicController
             _lastShapeIndex = -1;
         }
 
-        RestoreRule();
+        RestoreRuleAndDrawing();
 
         _ui.SyncDisplayRange();
     }
@@ -233,10 +238,11 @@ public sealed class CinematicController
     }
 
     /// <summary>
-    /// Puts back the rule that was active before the show. The last pattern
-    /// stays on screen, so it is recomputed if that rule differs from its own.
+    /// Puts back the rule that was active before the show, and the user's
+    /// drawing if there was one. Otherwise the last pattern stays on screen, so
+    /// it is recomputed if that rule differs from its own.
     /// </summary>
-    private void RestoreRule()
+    private void RestoreRuleAndDrawing()
     {
         if (_savedRule is not { } rule) return;
         _savedRule = null;
@@ -244,6 +250,8 @@ public sealed class CinematicController
         string shownRule = _engine.RuleString;
         _engine.SetRule(rule.Birth, rule.Survival);
         _ui.SyncSimulationMenu();
+
+        if (_editor.RestoreDrawing()) return;
 
         if (_engine.RuleString != shownRule && _engine.GetGeneration(0) is { } gen0)
         {

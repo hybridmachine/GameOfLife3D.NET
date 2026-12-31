@@ -18,7 +18,7 @@ public sealed class ImGuiUI
     private readonly PatternLoader _patternLoader;
     private readonly PatternLibrary _patternLibrary;
     private readonly PatternLibraryState _patternLibState;
-    private readonly EditingController? _editController;
+    private readonly EditingController _editController;
     private readonly TimelineBar _timeline;
     private readonly StatusBar _statusBar;
 
@@ -170,6 +170,9 @@ public sealed class ImGuiUI
     // Cinematic mode callback
     public Action? OnCinematicToggleRequested { get; set; }
 
+    // Drawing pad callback
+    public Action? OnDrawingPadToggleRequested { get; set; }
+
     // Recording callback
     public Action? OnRecordingStartRequested { get; set; }
 
@@ -195,7 +198,7 @@ public sealed class ImGuiUI
     /// </summary>
     public Action<CellMaterial?>? OnMaterialChanged { get; set; }
 
-    public ImGuiUI(GameEngine engine, Renderer3D renderer, CameraController camera, PatternLoader patternLoader, PatternLibrary patternLibrary, EditingController? editController = null)
+    public ImGuiUI(GameEngine engine, Renderer3D renderer, CameraController camera, PatternLoader patternLoader, PatternLibrary patternLibrary, EditingController editController)
     {
         _engine = engine;
         _renderer = renderer;
@@ -396,7 +399,7 @@ public sealed class ImGuiUI
 
         if (_isTimelineVisible)
             _timeline.Render(windowWidth, windowHeight);
-        _statusBar.ShowEditBadge = _editController?.IsActive ?? false;
+        _statusBar.ShowEditBadge = _editController.IsActive;
         _statusBar.Render(_displayStart, _displayEnd, _engine.RuleString,
             _renderer.GetVisibleCellCount(), windowWidth, windowHeight);
     }
@@ -677,25 +680,10 @@ public sealed class ImGuiUI
         if (!ImGui.BeginMenu("Edit"))
             return;
 
-        if (_editController == null)
-        {
-            ImGui.EndMenu();
-            return;
-        }
-
         bool isActive = _editController.IsActive;
-        bool canEdit = !_isPlaying && _displayStart == 0;
 
-        if (isActive)
-        {
-            if (ImGui.MenuItem("Exit Edit Mode", "B"))
-                _editController.Deactivate();
-        }
-        else
-        {
-            if (ImGui.MenuItem("Enter Edit Mode", "B", false, canEdit))
-                _editController.TryActivate(_isPlaying, _displayStart, _engine.GridSize);
-        }
+        if (ImGui.MenuItem("Drawing Pad", "B", isActive))
+            OnDrawingPadToggleRequested?.Invoke();
 
         ImGui.Separator();
 
@@ -722,8 +710,16 @@ public sealed class ImGuiUI
             ImGui.EndMenu();
         }
 
+        ImGui.Separator();
+
+        if (ImGui.MenuItem("Undo", "Ctrl+Z", false, _editController.CanUndo))
+            _editController.Undo();
+
         if (ImGui.MenuItem("Rotate Pattern", "R", false, isActive))
             _editController.RotatePattern();
+
+        if (ImGui.MenuItem("Clear", "", false, isActive))
+            _editController.Clear();
 
         ImGui.EndMenu();
     }
@@ -770,8 +766,7 @@ public sealed class ImGuiUI
                 {
                     _selectedGridSizeIdx = i;
                     int newSize = GridSizeValues[i];
-                    _engine.SetGridSize(newSize);
-                    _renderer.SetGridSize(newSize);
+                    _editController.ResizeGrid(newSize);
                     SyncDisplayRange();
                 }
             }
@@ -873,8 +868,7 @@ public sealed class ImGuiUI
             }
             else
             {
-                if (_editController is { IsActive: true })
-                    _editController.Deactivate();
+                _editController.Deactivate();
 
                 _isPlaying = false;
                 _timeline.SetPlaying(false);
@@ -1992,10 +1986,11 @@ public sealed class ImGuiUI
         UIHelpers.LabelValue("  T", "Toggle Timeline");
         UIHelpers.LabelValue("  F12", "Screenshot");
         UIHelpers.LabelValue("  Ctrl+R", "Record Video");
-        UIHelpers.LabelValue("  B", "Toggle Edit");
+        UIHelpers.LabelValue("  B", "Drawing Pad");
         UIHelpers.LabelValue("  [/]", "Brush Size");
-        UIHelpers.LabelValue("  R", "Rotate Pattern (editing)");
-        UIHelpers.LabelValue("  Esc", "Exit Edit/Cinematic");
+        UIHelpers.LabelValue("  Ctrl+Z", "Undo Drawing");
+        UIHelpers.LabelValue("  R", "Rotate (over pad)");
+        UIHelpers.LabelValue("  Esc", "Close Pad / Cinematic");
 
         ImGui.End();
     }

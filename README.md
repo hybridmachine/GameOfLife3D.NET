@@ -17,6 +17,7 @@ A 3D visualization of Conway's Game of Life built with .NET 10, Silk.NET, and Op
 - **Color cycling gradient** — HSL-based color animation across generations with configurable hue angles
 - **Wireframe overlay** — togglable edge rendering with independent color cycling
 - **ImGui control panel** — pattern selection, rule editing (9 presets + custom B/S rules), grid size, toroidal wrapping
+- **Drawing pad** — draw the first generation on a flat pad and watch the tower regrow as you draw, with undo
 - **Timeline transport** — play/pause, speed control, and generation range scrubbing
 - **Video recording** — capture the current view as H.264 MP4 or VP9 WebM using ffmpeg
 - **Session persistence** — save/load full state (pattern, camera, colors, display range) as JSON
@@ -32,9 +33,10 @@ A 3D visualization of Conway's Game of Life built with .NET 10, Silk.NET, and Op
 | Scroll wheel | Zoom |
 | WASD | Move camera |
 | Q / E | Rotate camera |
-| R / C | Camera up / down |
+| R / C | Camera up / down (over the drawing pad, R rotates the pattern) |
 | F | Toggle flythrough |
-| B | Toggle edit mode (R rotates the pattern while editing) |
+| B | Open / close the drawing pad |
+| Ctrl+Z | Undo the last change in the drawing pad |
 | 0 | Restart auto orbit |
 | Space | Play / Pause |
 | Ctrl+R | Record video |

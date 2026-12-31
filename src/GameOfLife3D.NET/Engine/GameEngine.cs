@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace GameOfLife3D.NET.Engine;
@@ -131,17 +132,31 @@ public sealed class GameEngine
         AddGeneration(grid);
     }
 
-    public void ComputeGenerations(int count)
+    public void ComputeGenerations(int count) =>
+        ComputeGenerations(count, Timeout.InfiniteTimeSpan);
+
+    /// <summary>
+    /// Computes generations until there are <paramref name="count"/> (capped at
+    /// 1000) or the time budget runs out. At least one generation is computed
+    /// per call while any are missing. Returns true when the target is reached.
+    /// <see cref="Timeout.InfiniteTimeSpan"/> means no time limit.
+    /// </summary>
+    public bool ComputeGenerations(int count, TimeSpan budget)
     {
         if (_generations.Count == 0)
             throw new InvalidOperationException("No initial generation set.");
 
         int target = Math.Min(count, MaxGenerations);
+        bool limited = budget != Timeout.InfiniteTimeSpan;
+        long start = Stopwatch.GetTimestamp();
         for (int i = _generations.Count; i < target; i++)
         {
             var next = ComputeNextGeneration(_generations[i - 1].Cells);
             AddGeneration(next);
+            if (limited && Stopwatch.GetElapsedTime(start) >= budget)
+                break;
         }
+        return _generations.Count >= target;
     }
 
     public bool ComputeSingleGeneration()

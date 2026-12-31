@@ -158,8 +158,7 @@ public sealed class InstancedCellRenderer : IDisposable
         if (end <= start)
         {
             // The dirty range clamped to empty (e.g. a truncation dropped
-            // everything past the new count, or a preview clear shrank the
-            // count back to previously-uploaded data). Reset explicitly —
+            // everything past the new count). Reset explicitly —
             // otherwise the stale [_dirtyStart, _dirtyEnd) would later get
             // unioned with a genuinely small write and force a much larger
             // upload than necessary.
