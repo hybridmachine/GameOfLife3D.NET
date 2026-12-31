@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using GameOfLife3D.NET.Camera;
 using GameOfLife3D.NET.Engine;
 using GameOfLife3D.NET.Rendering;
@@ -14,15 +15,38 @@ public enum EditTool
 
 public sealed class EditingController
 {
+    private const int MaxUndoSteps = 100;
+
     private readonly GameEngine _engine;
     private readonly Renderer3D _renderer;
     private readonly GridRayCaster _rayCaster;
     private readonly CameraController _camera;
     private CameraState? _preEditCameraState;
     private bool _preEditAutoOrbit;
+    private int _brushSize = 1;
+    // Copies of generation 0, oldest first.
+    private readonly List<bool[,]> _history = new();
+    // Generation 0 as this controller last saw it. Replaced, never modified.
+    private bool[,]? _lastSeen;
+    private Vector2Int? _strokeCell;
+    private bool[,]? _beforeStroke;
+    private bool _strokeAlive;
 
     public bool IsActive { get; private set; }
-    public int BrushSize { get; set; } = 1;
+    public int BrushSize
+    {
+        get => _brushSize;
+        set => _brushSize = Math.Clamp(value, 1, 10);
+    }
+    public bool IsStrokeActive => _strokeCell != null;
+    public bool CanUndo
+    {
+        get
+        {
+            ForgetHistoryIfReplaced();
+            return IsActive && _history.Count > 0;
+        }
+    }
     /// <summary>
     /// Invoked after an edit to generation 0, which drops every computed
     /// generation after it.
@@ -64,6 +88,7 @@ public sealed class EditingController
 
     public void Deactivate()
     {
+        EndStroke();
         IsActive = false;
         _renderer.ClearPreviewCells();
 
@@ -78,24 +103,190 @@ public sealed class EditingController
             _camera.StartAutoOrbit();
     }
 
-    /// <summary>Rotates generation 0 by 90° around the grid center.</summary>
-    public void RotatePattern()
+    /// <summary>
+    /// Starts a stroke with the cell under the cursor, which may be off the
+    /// grid. Toggle erases for the whole stroke if that cell is live and draws
+    /// otherwise.
+    /// </summary>
+    public void BeginStroke(Vector2Int cell)
     {
         if (!IsActive) return;
 
-        var gen0 = _engine.GetGeneration(0);
-        if (gen0 == null) return;
+        EndStroke();
+        ForgetHistoryIfReplaced();
+        var cells = _lastSeen;
+        if (cells == null) return;
 
-        int size = _engine.GridSize;
+        _strokeAlive = CurrentTool switch
+        {
+            EditTool.Draw => true,
+            EditTool.Erase => false,
+            _ => !(IsInGrid(cell, _engine.GridSize) && cells[cell.X, cell.Y]),
+        };
+        _strokeCell = cell;
+        _beforeStroke = cells;
+        PaintLine(cell, cell);
+    }
+
+    /// <summary>Paints from the stroke's previous cell to this one.</summary>
+    public void ContinueStroke(Vector2Int cell)
+    {
+        if (!IsActive) return;
+
+        ForgetHistoryIfReplaced();
+        if (_strokeCell is not { } previous) return;
+
+        _strokeCell = cell;
+        PaintLine(previous, cell);
+    }
+
+    /// <summary>Finishes the stroke, which becomes one undo step.</summary>
+    public void EndStroke()
+    {
+        if (!IsActive) return;
+
+        ForgetHistoryIfReplaced();
+        if (_strokeCell == null) return;
+
+        // Every applied change takes a new copy, so the same one means no change.
+        if (!ReferenceEquals(_beforeStroke, _lastSeen))
+            Remember(_beforeStroke!);
+        _strokeCell = null;
+        _beforeStroke = null;
+    }
+
+    public void Undo()
+    {
+        if (!IsActive || IsStrokeActive) return;
+
+        ForgetHistoryIfReplaced();
+        if (_history.Count == 0) return;
+
+        var previous = _history[^1];
+        _history.RemoveAt(_history.Count - 1);
+        ApplyGrid(previous);
+    }
+
+    /// <summary>Kills every cell of generation 0.</summary>
+    public void Clear() => ReplaceGrid((_, size) => new bool[size, size]);
+
+    /// <summary>Rotates generation 0 by 90° around the grid center.</summary>
+    public void RotatePattern() => ReplaceGrid((cells, size) =>
+    {
         var rotated = new bool[size, size];
         for (int x = 0; x < size; x++)
             for (int y = 0; y < size; y++)
-                rotated[x, y] = gen0.Cells[y, size - 1 - x];
+                rotated[x, y] = cells[y, size - 1 - x];
+        return rotated;
+    });
 
-        _engine.InitializeFromPattern(rotated);
+    /// <summary>The top-left cell of the brush when the cursor is on this cell.</summary>
+    public Vector2Int BrushStart(Vector2Int cell) =>
+        new(cell.X - (BrushSize - 1) / 2, cell.Y - (BrushSize - 1) / 2);
+
+    /// <summary>Changes all of generation 0 as one undo step.</summary>
+    private void ReplaceGrid(Func<bool[,], int, bool[,]> transform)
+    {
+        if (!IsActive || IsStrokeActive) return;
+
+        ForgetHistoryIfReplaced();
+        var before = _lastSeen;
+        if (before == null) return;
+
+        if (ApplyGrid(transform(before, _engine.GridSize)))
+            Remember(before);
+    }
+
+    private void PaintLine(Vector2Int from, Vector2Int to)
+    {
+        int size = _engine.GridSize;
+        ApplyEdits(Line(from, to)
+            .SelectMany(cell => BrushCells(cell, size))
+            .Select(cell => (cell.X, cell.Y, _strokeAlive)));
+    }
+
+    private bool ApplyGrid(bool[,] target)
+    {
+        int size = _engine.GridSize;
+        return ApplyEdits(
+            from x in Enumerable.Range(0, size)
+            from y in Enumerable.Range(0, size)
+            select (x, y, target[x, y]));
+    }
+
+    /// <summary>
+    /// The one place generation 0 is changed. Returns false, leaving the engine
+    /// and its computed generations alone, if no cell would differ.
+    /// </summary>
+    private bool ApplyEdits(IEnumerable<(int X, int Y, bool Alive)> edits)
+    {
+        var gen0 = _engine.GetGeneration(0);
+        if (gen0 == null) return false;
+
+        var changes = edits.Where(e => gen0.Cells[e.X, e.Y] != e.Alive).ToList();
+        if (changes.Count == 0) return false;
+
+        _engine.SetCellsInGen0(changes);
+        _lastSeen = (bool[,])gen0.Cells.Clone();
         _renderer.InvalidateState();
         OnPatternEdited?.Invoke();
+        return true;
     }
+
+    private void Remember(bool[,] cells)
+    {
+        _history.Add(cells);
+        if (_history.Count > MaxUndoSteps)
+            _history.RemoveAt(0);
+    }
+
+    /// <summary>
+    /// If generation 0 is no longer what this controller left, something else
+    /// loaded a pattern or resized the grid, so the history no longer applies.
+    /// Contents are compared because a rule change recreates the same grid.
+    /// </summary>
+    private void ForgetHistoryIfReplaced()
+    {
+        var cells = _engine.GetGeneration(0)?.Cells;
+        if (SameCells(cells, _lastSeen)) return;
+
+        _history.Clear();
+        _strokeCell = null;
+        _beforeStroke = null;
+        _lastSeen = (bool[,]?)cells?.Clone();
+    }
+
+    private static bool SameCells(bool[,]? a, bool[,]? b)
+    {
+        if (a == null || b == null) return a == b;
+
+        // Compared as raw bytes: this runs every frame while CanUndo is polled,
+        // and enumerating a 2D array boxes every cell. Grids are square.
+        return Bytes(a).SequenceEqual(Bytes(b));
+
+        static ReadOnlySpan<byte> Bytes(bool[,] grid) =>
+            MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(grid), grid.Length);
+    }
+
+    /// <summary>Bresenham's line, including both ends.</summary>
+    private static IEnumerable<Vector2Int> Line(Vector2Int from, Vector2Int to)
+    {
+        int dx = Math.Abs(to.X - from.X), dy = -Math.Abs(to.Y - from.Y);
+        int stepX = Math.Sign(to.X - from.X), stepY = Math.Sign(to.Y - from.Y);
+        int x = from.X, y = from.Y, error = dx + dy;
+        while (true)
+        {
+            yield return new Vector2Int(x, y);
+            if (x == to.X && y == to.Y) yield break;
+
+            int doubled = 2 * error;
+            if (doubled >= dy) { error += dy; x += stepX; }
+            if (doubled <= dx) { error += dx; y += stepY; }
+        }
+    }
+
+    private static bool IsInGrid(Vector2Int cell, int gridSize) =>
+        cell.X >= 0 && cell.X < gridSize && cell.Y >= 0 && cell.Y < gridSize;
 
     public void HandleClick(float screenX, float screenY, Matrix4x4 view, Matrix4x4 proj, int viewportW, int viewportH, int gridSize)
     {
@@ -127,8 +318,7 @@ public sealed class EditingController
     /// </summary>
     private IEnumerable<Vector2Int> BrushCells(Vector2Int center, int gridSize)
     {
-        int startX = center.X - (BrushSize - 1) / 2;
-        int startZ = center.Y - (BrushSize - 1) / 2;
+        var (startX, startZ) = BrushStart(center);
         for (int gx = Math.Max(startX, 0); gx < Math.Min(startX + BrushSize, gridSize); gx++)
             for (int gz = Math.Max(startZ, 0); gz < Math.Min(startZ + BrushSize, gridSize); gz++)
                 yield return new Vector2Int(gx, gz);
@@ -136,24 +326,16 @@ public sealed class EditingController
 
     private void ApplyBrush(Vector2Int center, int gridSize)
     {
+        ForgetHistoryIfReplaced();
         var gen0 = _engine.GetGeneration(0);
         if (gen0 == null) return;
 
-        var edits = new List<(int X, int Y, bool Alive)>(BrushSize * BrushSize);
-        foreach (var (gx, gz) in BrushCells(center, gridSize))
+        ApplyEdits(BrushCells(center, gridSize).Select(cell => (cell.X, cell.Y, CurrentTool switch
         {
-            bool newState = CurrentTool switch
-            {
-                EditTool.Draw => true,
-                EditTool.Erase => false,
-                _ => !gen0.Cells[gx, gz],
-            };
-            edits.Add((gx, gz, newState));
-        }
-
-        _engine.SetCellsInGen0(edits);
-        _renderer.InvalidateState();
-        OnPatternEdited?.Invoke();
+            EditTool.Draw => true,
+            EditTool.Erase => false,
+            _ => !gen0.Cells[cell.X, cell.Y],
+        })));
     }
 
     private void UpdatePreview(Vector2Int center, int gridSize)

@@ -92,6 +92,103 @@ public class EditingTests
         Assert.Equal((0, 10), (_editCount, _engine.GenerationCount));
     }
 
+    [Fact]
+    public void Fast_strokes_leave_no_gaps()
+    {
+        Stroke(new(5, 5), new(25, 12));
+
+        var cells = _engine.LiveCells(0);
+        Assert.Equal(Enumerable.Range(5, 21), cells.Select(c => c.X));
+        Assert.All(cells.Zip(cells.Skip(1)), pair => Assert.InRange(pair.Second.Y - pair.First.Y, 0, 1));
+    }
+
+    [Fact]
+    public void The_first_cell_decides_whether_toggle_draws_or_erases()
+    {
+        _editor.CurrentTool = EditTool.Toggle;
+
+        Stroke(new(5, 5), new(9, 5), new(5, 5)); // going back over it doesn't flicker
+        Assert.Equal(5, _engine.LiveCells(0).Length);
+
+        Stroke(new(7, 5), new(12, 5));
+        Assert.Equal([new(5, 5), new(6, 5)], _engine.LiveCells(0));
+    }
+
+    [Fact]
+    public void Strokes_can_leave_the_grid_and_come_back()
+    {
+        Stroke(new(2, 2), new(-10, 2), new(-10, 4), new(2, 4));
+
+        Assert.Equal(6, _engine.LiveCells(0).Length);
+    }
+
+    [Fact]
+    public void Painting_what_is_already_there_keeps_the_tower()
+    {
+        Stroke(new(5, 5), new(9, 5));
+        _engine.ComputeGenerations(10);
+
+        Stroke(new(5, 5), new(9, 5));
+
+        Assert.Equal(10, _engine.GenerationCount);
+        _editor.Undo(); // the second stroke changed nothing, so this undoes the first
+        Assert.Empty(_engine.LiveCells(0));
+    }
+
+    [Fact]
+    public void Undo_takes_back_strokes_rotation_and_clear()
+    {
+        Stroke(new(5, 5), new(9, 5));
+        var drawn = _engine.LiveCells(0);
+        _editor.RotatePattern();
+        var rotated = _engine.LiveCells(0);
+        _editor.Clear();
+        Assert.Empty(_engine.LiveCells(0));
+
+        _editor.Undo();
+        Assert.Equal(rotated, _engine.LiveCells(0));
+        _editor.Undo();
+        Assert.Equal(drawn, _engine.LiveCells(0));
+        _editor.Undo();
+        Assert.Empty(_engine.LiveCells(0));
+        Assert.False(_editor.CanUndo);
+    }
+
+    [Fact]
+    public void Undo_remembers_the_last_100_strokes()
+    {
+        for (int i = 0; i < 105; i++) Stroke(new Vector2Int(i % GridSize, i / GridSize));
+
+        while (_editor.CanUndo) _editor.Undo();
+
+        Assert.Equal(5, _engine.LiveCells(0).Length);
+    }
+
+    [Fact]
+    public void Undo_starts_over_with_a_new_pattern_or_grid_but_survives_a_rule_change()
+    {
+        Stroke(new Vector2Int(5, 5));
+        _engine.SetRule("highlife");
+        _engine.InitializeFromPattern(_engine.Generations[0].Cells); // how the app recomputes
+        Assert.True(_editor.CanUndo);
+
+        _engine.InitializeFromPattern(TestData.Grid("###"));
+        Assert.False(_editor.CanUndo);
+
+        Stroke(new Vector2Int(5, 5));
+        _engine.SetGridSize(25);
+        Assert.False(_editor.CanUndo);
+        _editor.Undo();
+        Assert.Equal(25, _engine.GridSize);
+    }
+
+    private void Stroke(params Vector2Int[] cells)
+    {
+        _editor.BeginStroke(cells[0]);
+        foreach (var cell in cells.Skip(1)) _editor.ContinueStroke(cell);
+        _editor.EndStroke();
+    }
+
     private void ClickCenter() =>
         _editor.HandleClick(800, 450, _camera.ViewMatrix, _camera.ProjectionMatrix, 1600, 900, GridSize);
 }
