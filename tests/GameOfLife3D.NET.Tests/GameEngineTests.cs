@@ -62,6 +62,25 @@ public class GameEngineTests
         Assert.False(engine.ComputeSingleGeneration());
     }
 
+    [Fact]
+    public void Growth_can_be_spread_over_several_calls()
+    {
+        var pattern = TestData.RandomGrid(25);
+        var engine = TestData.Engine(pattern, 25);
+
+        // Even with no time left, each call makes progress.
+        Assert.False(engine.ComputeGenerations(4, TimeSpan.Zero));
+        Assert.Equal(2, engine.GenerationCount);
+        Assert.False(engine.ComputeGenerations(4, TimeSpan.Zero));
+        Assert.True(engine.ComputeGenerations(4, TimeSpan.Zero));
+        Assert.True(engine.ComputeGenerations(4, TimeSpan.Zero));
+
+        Assert.Equal(4, engine.GenerationCount);
+        Assert.Equal(TestData.Engine(pattern, 25, 4).LiveCells(3), engine.LiveCells(3));
+        Assert.True(engine.ComputeGenerations(5000, Timeout.InfiniteTimeSpan));
+        Assert.Equal(1000, engine.GenerationCount);
+    }
+
     [Theory]
     [InlineData(100)]
     [InlineData(25)]
