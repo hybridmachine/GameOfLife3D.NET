@@ -12,17 +12,16 @@ public class EditingTests
 {
     private const int GridSize = 50;
     private readonly GameEngine _engine = TestData.Engine(new bool[GridSize, GridSize], GridSize, 10);
-    private readonly CameraController _camera = new();
     private readonly EditingController _editor;
-    private int _editCount;
+    private int _changeCount;
 
     public EditingTests()
     {
-        _editor = NewEditor(_engine, Renderer3D.CreateWithoutGL(10_000));
+        _editor = new(_engine, Renderer3D.CreateWithoutGL(10_000));
         _editor.CurrentTool = EditTool.Draw;
-        _editor.OnPatternEdited = () => _editCount++;
-        Assert.True(_editor.TryActivate(isPlaying: false, displayStart: 0, GridSize));
-        _editCount = 0; // opening reports a change
+        _editor.OnTowerChanged = () => _changeCount++;
+        _editor.Activate();
+        _changeCount = 0; // opening reports a change
     }
 
     [Theory]
@@ -34,7 +33,7 @@ public class EditingTests
     {
         _editor.BrushSize = size;
 
-        ClickCenter();
+        Stroke(new Vector2Int(25, 25));
 
         var cells = _engine.LiveCells(0);
         Assert.Equal(size * size, cells.Length);
@@ -48,9 +47,9 @@ public class EditingTests
         _editor.CurrentTool = EditTool.Toggle;
         _editor.BrushSize = 4;
 
-        ClickCenter();
+        Stroke(new Vector2Int(25, 25));
         Assert.Equal(16, _engine.LiveCells(0).Length);
-        ClickCenter();
+        Stroke(new Vector2Int(25, 25));
         Assert.Empty(_engine.LiveCells(0));
     }
 
@@ -73,23 +72,44 @@ public class EditingTests
     [Fact]
     public void Edits_are_reported_so_the_timeline_can_follow()
     {
-        ClickCenter();
-        Assert.Equal((1, 1), (_editCount, _engine.GenerationCount));
+        Stroke(new Vector2Int(25, 25));
+        Assert.Equal((1, 1), (_changeCount, _engine.GenerationCount));
 
         _editor.RotatePattern();
-        Assert.Equal(2, _editCount);
+        Assert.Equal(2, _changeCount);
     }
 
     [Fact]
-    public void Nothing_changes_outside_edit_mode()
+    public void Opening_growing_and_closing_report_a_change_only_if_the_tower_changed()
+    {
+        _editor.Deactivate(); // finishes the tower
+        _changeCount = 0;
+        _editor.Activate();
+        Assert.Equal(1, _changeCount);
+
+        _editor.Update(Timeout.InfiniteTimeSpan); // already at its height
+        _editor.Deactivate();
+        Assert.Equal(1, _changeCount);
+
+        _editor.Activate();
+        Stroke(new Vector2Int(25, 25));
+        _changeCount = 0;
+        _editor.Update(TimeSpan.Zero);
+        Assert.Equal(1, _changeCount);
+        _editor.Deactivate(); // finishes the rest
+        Assert.Equal(2, _changeCount);
+    }
+
+    [Fact]
+    public void Nothing_changes_while_the_pad_is_closed()
     {
         _editor.Deactivate();
-        var afterClosing = (_editCount, _engine.GenerationCount);
+        var afterClosing = (_changeCount, _engine.GenerationCount);
 
-        ClickCenter();
+        Stroke(new Vector2Int(25, 25));
         _editor.RotatePattern();
 
-        Assert.Equal(afterClosing, (_editCount, _engine.GenerationCount));
+        Assert.Equal(afterClosing, (_changeCount, _engine.GenerationCount));
     }
 
     [Fact]
@@ -270,7 +290,7 @@ public class EditingTests
         var renderer = Renderer3D.CreateWithoutGL(1_000_000);
         renderer.SetGridSize(200);
         renderer.ForceSynchronousRebuilds = true; // as App sets while the pad is open
-        var editor = NewEditor(engine, renderer);
+        var editor = new EditingController(engine, renderer);
         editor.CurrentTool = EditTool.Erase;
         editor.Activate();
         editor.BeginStroke(new(10, 10));
@@ -285,18 +305,12 @@ public class EditingTests
         }
     }
 
-    private EditingController NewEditor(GameEngine engine, Renderer3D renderer) =>
-        new(engine, renderer, new GridRayCaster(), _camera);
-
     private void Stroke(params Vector2Int[] cells)
     {
         _editor.BeginStroke(cells[0]);
         foreach (var cell in cells.Skip(1)) _editor.ContinueStroke(cell);
         _editor.EndStroke();
     }
-
-    private void ClickCenter() =>
-        _editor.HandleClick(800, 450, _camera.ViewMatrix, _camera.ProjectionMatrix, 1600, 900, GridSize);
 }
 
 public class CameraKeyTests
@@ -316,12 +330,12 @@ public class CameraKeyTests
     }
 
     [Fact]
-    public void R_does_not_raise_the_camera_while_editing() =>
-        Assert.Equal((0f, 0f), HoldForOneSecond(Key.R, fps: 60, editing: true));
+    public void R_does_not_raise_the_camera_while_it_is_suppressed() =>
+        Assert.Equal((0f, 0f), HoldForOneSecond(Key.R, fps: 60, suppressRaise: true));
 
-    private static (float Moved, float Turned) HoldForOneSecond(Key key, int fps, bool editing = false)
+    private static (float Moved, float Turned) HoldForOneSecond(Key key, int fps, bool suppressRaise = false)
     {
-        var camera = new CameraController { IsEditModeActive = editing };
+        var camera = new CameraController { SuppressRaiseKey = suppressRaise };
         camera.StopAutoOrbit();
         camera.OnKeyDown(null!, key, 0);
         var before = camera.GetState();

@@ -58,9 +58,6 @@ public sealed class Renderer3D : IDisposable
         int Version, int DisplayStart, int DisplayEnd, int GenerationCount,
         int InstanceCount, bool Capped, List<int> GenStartOffsets, InstanceData[] Buffer);
 
-    // Preview cells for edit mode
-    private int _previewCount;
-
     // When true, UpdateGenerations is skipped so the falling-cells buffer
     // written by CinematicController isn't overwritten mid-transition.
     private bool _fallingActive;
@@ -70,9 +67,10 @@ public sealed class Renderer3D : IDisposable
     public ShapeThumbnailRenderer? ShapeThumbnails => _shapeThumbnails;
 
     /// <summary>
-    /// When true (set during video recording), full instance rebuilds run
-    /// synchronously so captured frames can't lag behind the fixed-step
-    /// recording clock by a frame or two.
+    /// When true, full instance rebuilds run synchronously. Set during video
+    /// recording, so captured frames can't lag behind the fixed-step clock, and
+    /// while the drawing pad is open, where each brush move would otherwise
+    /// restart a background rebuild before it could land.
     /// </summary>
     public bool ForceSynchronousRebuilds { get; set; }
 
@@ -256,32 +254,6 @@ public sealed class Renderer3D : IDisposable
         _rebuildVersion++;
     }
 
-    public void SetPreviewCells(ReadOnlySpan<InstanceData> previewCells)
-    {
-        if (_instancedRenderer == null) return;
-        var buffer = _instancedRenderer.GetInstanceBuffer();
-        int baseCount = _currentInstanceCount;
-        int maxInstances = _instancedRenderer.MaxInstances;
-        int previewAdded = 0;
-
-        for (int i = 0; i < previewCells.Length && baseCount + i < maxInstances; i++)
-        {
-            buffer[baseCount + i] = previewCells[i];
-            previewAdded++;
-        }
-
-        _previewCount = previewAdded;
-        _instancedRenderer.SetInstanceCount(baseCount + previewAdded, baseCount, baseCount + previewAdded);
-    }
-
-    public void ClearPreviewCells()
-    {
-        if (_instancedRenderer == null || _previewCount == 0) return;
-        // Count-only change: the base cells are untouched, nothing to upload.
-        _instancedRenderer.SetInstanceCount(_currentInstanceCount, 0, 0);
-        _previewCount = 0;
-    }
-
     /// <summary>
     /// Exposes the raw instance buffer so an external system (the cinematic
     /// falling-cells controller) can write positions directly without an
@@ -304,7 +276,6 @@ public sealed class Renderer3D : IDisposable
         if (_instancedRenderer == null) return;
         _currentInstanceCount = Math.Min(count, _instancedRenderer.MaxInstances);
         _instancedRenderer.SetInstanceCount(_currentInstanceCount);
-        _previewCount = 0;
     }
 
     /// <summary>
@@ -448,7 +419,6 @@ public sealed class Renderer3D : IDisposable
         _genStartOffsets.AddRange(result.GenStartOffsets);
         _bufferCapped = result.Capped;
         _currentInstanceCount = result.InstanceCount;
-        _previewCount = 0;
         _instancedRenderer.SetInstanceCount(result.InstanceCount);
 
         _lastMinY = result.DisplayStart;
@@ -543,7 +513,6 @@ public sealed class Renderer3D : IDisposable
         }
 
         _currentInstanceCount = instanceIndex;
-        _previewCount = 0;
         _instancedRenderer.SetInstanceCount(instanceIndex, 0, instanceIndex);
     }
 
@@ -562,7 +531,6 @@ public sealed class Renderer3D : IDisposable
         }
 
         _currentInstanceCount = instanceIndex;
-        _previewCount = 0;
         _instancedRenderer.SetInstanceCount(instanceIndex, appendFrom, instanceIndex);
     }
 
@@ -575,7 +543,6 @@ public sealed class Renderer3D : IDisposable
             _genStartOffsets.RemoveRange(keepGens, _genStartOffsets.Count - keepGens);
 
         _currentInstanceCount = newCount;
-        _previewCount = 0;
         // Pure count change — no buffer contents were touched, so no upload.
         _instancedRenderer!.SetInstanceCount(newCount, 0, 0);
     }

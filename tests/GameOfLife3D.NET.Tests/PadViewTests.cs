@@ -31,6 +31,30 @@ public class PadViewTests
     }
 
     [Fact]
+    public void One_wheel_step_zooms_by_a_fifth()
+    {
+        _view.ZoomAt(new(0.5f, 0.5f), 1);
+        Assert.Equal(50 / 1.2f, _view.VisibleCells, 0.001f);
+    }
+
+    [Fact]
+    public void A_grid_smaller_than_the_zoom_limit_stays_whole()
+    {
+        var view = new PadView { GridSize = 8 };
+        view.ZoomAt(new(0.5f, 0.5f), 5);
+        Assert.Equal((8f, Vector2.Zero), (view.VisibleCells, view.Origin));
+    }
+
+    [Fact]
+    public void Panning_by_half_the_pad_moves_by_half_the_visible_cells()
+    {
+        _view.ZoomAt(new(0.5f, 0.5f), 100); // 10 cells, starting at 20
+        _view.Pan(new(-0.5f, 0.5f));
+        Assert.Equal(25f, _view.Origin.X, 0.001f);
+        Assert.Equal(15f, _view.Origin.Y, 0.001f);
+    }
+
+    [Fact]
     public void Zoom_and_pan_stay_within_the_grid()
     {
         _view.ZoomAt(new(0.5f, 0.5f), 100);

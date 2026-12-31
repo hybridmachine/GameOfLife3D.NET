@@ -11,7 +11,6 @@ using Silk.NET.Maths;
 using Silk.NET.OpenGL;
 using Silk.NET.OpenGL.Extensions.ImGui;
 using Silk.NET.Windowing;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -31,7 +30,7 @@ public sealed class App : IDisposable
     private CameraController? _camera;
     private ImGuiUI? _ui;
     private EditingController? _editController;
-    private GridRayCaster? _rayCaster;
+    private DrawingPad? _drawingPad;
 
     private float _dpiScale = 1.0f;
     private UiSettingsState _uiSettings = new();
@@ -41,11 +40,12 @@ public sealed class App : IDisposable
     private bool _spaceWasDown;
     private bool _f12WasDown;
 
-    // Key edge detection for edit mode
+    // Key edge detection for the drawing pad
     private bool _bWasDown;
     private bool _leftBracketWasDown;
     private bool _rightBracketWasDown;
     private bool _rWasDown;
+    private bool _zWasDown;
     private bool _escWasDown;
     private bool _zeroWasDown;
     private bool _fWasDown;
@@ -166,16 +166,17 @@ public sealed class App : IDisposable
         _camera.AspectRatio = (float)_window!.Size.X / _window.Size.Y;
 
         // Initialize editing
-        _rayCaster = new GridRayCaster();
-        _editController = new EditingController(_engine, _renderer, _rayCaster, _camera);
+        _editController = new EditingController(_engine, _renderer);
+        _drawingPad = new DrawingPad(_gl, _editController, _engine, _camera);
 
         // Initialize UI
         _ui = new ImGuiUI(_engine, _renderer, _camera, _patternLoader, _patternLibrary, _editController);
         _ui.SyncDisplayRange();
-        _editController.OnPatternEdited = _ui.SyncDisplayRange;
+        _editController.OnTowerChanged = _ui.SyncDisplayRange;
         _ui.OnScreenshotRequested = TakeScreenshot;
         _ui.OnExitRequested = () => _exitRequested = true;
         _ui.OnCinematicToggleRequested = ToggleCinematicMode;
+        _ui.OnDrawingPadToggleRequested = ToggleDrawingPad;
         _ui.OnRecordingStartRequested = StartRecording;
         _ui.OnExportSTL = path => ExportModel(path, "stl");
         _ui.OnExportOBJ = path => ExportModel(path, "obj");
@@ -191,13 +192,6 @@ public sealed class App : IDisposable
         // Initialize video recording
         _recording = new RecordingController();
 
-        // Wire mouse clicks for editing
-        foreach (var mouse in _input.Mice)
-        {
-            mouse.MouseDown += OnMouseDownForEditing;
-            mouse.MouseMove += OnMouseMoveForEditing;
-        }
-
         // OpenGL setup
         _gl.ClearColor(0.05f, 0.05f, 0.08f, 1.0f);
         _gl.Enable(EnableCap.DepthTest);
@@ -211,43 +205,10 @@ public sealed class App : IDisposable
         _cinematic!.Start(_startTime);
     }
 
-    private void OnMouseDownForEditing(IMouse mouse, MouseButton button)
-    {
-        if (_editController == null || _camera == null || !_editController.IsActive) return;
-        if (_camera.IsFlythroughActive) return;
-
-        var io = ImGui.GetIO();
-        if (io.WantCaptureMouse) return;
-
-        if (button == MouseButton.Left)
-        {
-            var pos = mouse.Position;
-            _editController.HandleClick(
-                pos.X, pos.Y,
-                _camera.ViewMatrix, _camera.ProjectionMatrix,
-                _window!.Size.X, _window.Size.Y,
-                _engine!.GridSize);
-        }
-    }
-
-    private void OnMouseMoveForEditing(IMouse mouse, Vector2 position)
-    {
-        if (_editController == null || _camera == null || !_editController.IsActive) return;
-        if (_camera.IsFlythroughActive) return;
-
-        var io = ImGui.GetIO();
-        if (io.WantCaptureMouse) return;
-
-        _editController.HandleMouseMove(
-            position.X, position.Y,
-            _camera.ViewMatrix, _camera.ProjectionMatrix,
-            _window!.Size.X, _window.Size.Y,
-            _engine!.GridSize);
-    }
-
     private void OnRender(double deltaTime)
     {
-        if (_gl == null || _engine == null || _renderer == null || _camera == null || _ui == null || _imGuiController == null)
+        if (_gl == null || _engine == null || _renderer == null || _camera == null || _ui == null || _imGuiController == null ||
+            _editController == null || _drawingPad == null)
             return;
 
         bool recording = _recording?.IsActive == true;
@@ -284,6 +245,7 @@ public sealed class App : IDisposable
             _leftBracketWasDown = false;
             _rightBracketWasDown = false;
             _rWasDown = false;
+            _zWasDown = false;
             _escWasDown = false;
             _zeroWasDown = false;
             _fWasDown = false;
@@ -291,15 +253,17 @@ public sealed class App : IDisposable
         }
 
         // Update systems — same path whether recording or not.
-        _camera.IsEditModeActive = _editController is { IsActive: true };
+        _camera.SuppressRaiseKey = _drawingPad.IsHovered;
         _camera.Update((float)frameDelta);
+        _editController.Update(recording ? Timeout.InfiniteTimeSpan : EditingController.GrowthBudget);
         _ui.Tick(currentTime);
         _cinematic?.Update(currentTime);
         _ui.StatusBar.UpdateFPS(currentTime);
 
         // Update renderer with current generations. Recording forces sync
-        // rebuilds so frame content tracks the fixed-step recording clock.
-        _renderer.ForceSynchronousRebuilds = recording;
+        // rebuilds so frame content tracks the fixed-step recording clock, and
+        // the open drawing pad does so the tower keeps up with the brush.
+        _renderer.ForceSynchronousRebuilds = recording || _editController.IsActive;
         _renderer.UpdateGenerations(_engine.Generations, _ui.DisplayStart, _ui.DisplayEnd);
 
         // Render
@@ -359,6 +323,8 @@ public sealed class App : IDisposable
 
         // Render ImGui UI. Capture happens before ImGui draws, so the HUD is never in the recording.
         _ui.Render(logicalSize.X, logicalSize.Y);
+        if (!_ui.IsCinematicModeActive)
+            _drawingPad.Render(logicalSize.X, logicalSize.Y);
         _imGuiController.Render();
 
         // Defer window close to after ImGui rendering is complete
@@ -420,6 +386,7 @@ public sealed class App : IDisposable
         bool leftBracketDown = false;
         bool rightBracketDown = false;
         bool rDown = false;
+        bool zDown = false;
         bool escDown = false;
         bool zeroDown = false;
         bool tDown = false;
@@ -433,6 +400,7 @@ public sealed class App : IDisposable
             if (keyboard.IsKeyPressed(Key.LeftBracket)) leftBracketDown = true;
             if (keyboard.IsKeyPressed(Key.RightBracket)) rightBracketDown = true;
             if (keyboard.IsKeyPressed(Key.R)) rDown = true;
+            if (keyboard.IsKeyPressed(Key.Z)) zDown = true;
             if (keyboard.IsKeyPressed(Key.Escape)) escDown = true;
             if (keyboard.IsKeyPressed(Key.Number0) || keyboard.IsKeyPressed(Key.Keypad0)) zeroDown = true;
             if (keyboard.IsKeyPressed(Key.T)) tDown = true;
@@ -448,14 +416,9 @@ public sealed class App : IDisposable
             TakeScreenshot();
         _f12WasDown = f12Down;
 
-        // B: toggle edit mode
-        if (bDown && !_bWasDown && _editController != null)
-        {
-            if (_editController.IsActive)
-                _editController.Deactivate();
-            else
-                _editController.TryActivate(_ui!.IsPlaying, _ui!.DisplayStart, _engine!.GridSize);
-        }
+        // B: open or close the drawing pad
+        if (bDown && !_bWasDown)
+            ToggleDrawingPad();
         _bWasDown = bDown;
 
         // [/]: brush size
@@ -467,14 +430,20 @@ public sealed class App : IDisposable
             _editController.BrushSize = Math.Min(10, _editController.BrushSize + 1);
         _rightBracketWasDown = rightBracketDown;
 
-        // R (without Ctrl): rotate pattern in edit mode
-        if (rDown && !_rWasDown && !ctrlDown && _editController is { IsActive: true })
-            _editController.RotatePattern();
+        // R (without Ctrl) over the drawing pad: rotate the pattern
+        if (rDown && !_rWasDown && !ctrlDown && _drawingPad is { IsHovered: true })
+            _editController?.RotatePattern();
         _rWasDown = rDown;
 
-        // Escape: exit edit mode
-        if (escDown && !_escWasDown && _editController is { IsActive: true })
-            _editController.Deactivate();
+        // Ctrl+Z: undo. Not with Shift, which is redo elsewhere.
+        bool shiftDown = IsAnyKeyPressed(Key.ShiftLeft) || IsAnyKeyPressed(Key.ShiftRight);
+        if (zDown && !_zWasDown && ctrlDown && !shiftDown)
+            _editController?.Undo();
+        _zWasDown = zDown;
+
+        // Escape: close the drawing pad
+        if (escDown && !_escWasDown)
+            _editController?.Deactivate();
         _escWasDown = escDown;
 
         // 0: restart auto orbit camera
@@ -502,7 +471,7 @@ public sealed class App : IDisposable
             }
             else
             {
-                // Deactivate edit mode if active
+                // Close the drawing pad if open
                 if (_editController is { IsActive: true })
                     _editController.Deactivate();
 
@@ -551,6 +520,21 @@ public sealed class App : IDisposable
         return false;
     }
 
+    private void ToggleDrawingPad()
+    {
+        if (_editController == null) return;
+
+        if (_editController.IsActive)
+        {
+            _editController.Deactivate();
+        }
+        else
+        {
+            _camera?.StopFlythrough();
+            _editController.Activate();
+        }
+    }
+
     private void ToggleCinematicMode()
     {
         if (_cinematic == null || _window == null) return;
@@ -563,7 +547,7 @@ public sealed class App : IDisposable
         }
         else
         {
-            // Deactivate edit mode if active
+            // Close the drawing pad if open
             if (_editController is { IsActive: true })
                 _editController.Deactivate();
 
@@ -814,6 +798,7 @@ public sealed class App : IDisposable
         CleanupTempFile();
 
         _renderer?.Dispose();
+        _drawingPad?.Dispose();
         _imGuiController?.Dispose();
         _input?.Dispose();
         _gl?.Dispose();

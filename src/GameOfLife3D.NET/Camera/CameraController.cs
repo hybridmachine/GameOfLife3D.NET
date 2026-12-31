@@ -53,8 +53,8 @@ public sealed class CameraController
     public Vector3 Target => _target;
     public bool IsFlythroughActive => _flythroughActive;
 
-    /// <summary>While editing, R rotates the pattern, so it must not also raise the camera.</summary>
-    public bool IsEditModeActive { get; set; }
+    /// <summary>Over the drawing pad, R rotates the pattern, so it must not also raise the camera.</summary>
+    public bool SuppressRaiseKey { get; set; }
     public float AspectRatio { set => _aspectRatio = value; }
 
     public CameraController()
@@ -341,7 +341,7 @@ public sealed class CameraController
         IsKeyDown(Key.ControlLeft) || IsKeyDown(Key.ControlRight) ||
         IsKeyDown(Key.SuperLeft) || IsKeyDown(Key.SuperRight);
 
-    private bool IsRaiseKeyAvailable() => !IsEditModeActive && !IsShortcutModifierDown();
+    private bool IsRaiseKeyAvailable() => !SuppressRaiseKey && !IsShortcutModifierDown();
 
     private static bool IsCameraControlKey(Key key) => key is
         Key.W or Key.A or Key.S or Key.D or

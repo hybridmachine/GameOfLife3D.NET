@@ -170,6 +170,9 @@ public sealed class ImGuiUI
     // Cinematic mode callback
     public Action? OnCinematicToggleRequested { get; set; }
 
+    // Drawing pad callback
+    public Action? OnDrawingPadToggleRequested { get; set; }
+
     // Recording callback
     public Action? OnRecordingStartRequested { get; set; }
 
@@ -684,18 +687,9 @@ public sealed class ImGuiUI
         }
 
         bool isActive = _editController.IsActive;
-        bool canEdit = !_isPlaying && _displayStart == 0;
 
-        if (isActive)
-        {
-            if (ImGui.MenuItem("Exit Edit Mode", "B"))
-                _editController.Deactivate();
-        }
-        else
-        {
-            if (ImGui.MenuItem("Enter Edit Mode", "B", false, canEdit))
-                _editController.TryActivate(_isPlaying, _displayStart, _engine.GridSize);
-        }
+        if (ImGui.MenuItem("Drawing Pad", "B", isActive))
+            OnDrawingPadToggleRequested?.Invoke();
 
         ImGui.Separator();
 
@@ -722,8 +716,16 @@ public sealed class ImGuiUI
             ImGui.EndMenu();
         }
 
+        ImGui.Separator();
+
+        if (ImGui.MenuItem("Undo", "Ctrl+Z", false, _editController.CanUndo))
+            _editController.Undo();
+
         if (ImGui.MenuItem("Rotate Pattern", "R", false, isActive))
             _editController.RotatePattern();
+
+        if (ImGui.MenuItem("Clear", "", false, isActive))
+            _editController.Clear();
 
         ImGui.EndMenu();
     }
@@ -1992,10 +1994,11 @@ public sealed class ImGuiUI
         UIHelpers.LabelValue("  T", "Toggle Timeline");
         UIHelpers.LabelValue("  F12", "Screenshot");
         UIHelpers.LabelValue("  Ctrl+R", "Record Video");
-        UIHelpers.LabelValue("  B", "Toggle Edit");
+        UIHelpers.LabelValue("  B", "Drawing Pad");
         UIHelpers.LabelValue("  [/]", "Brush Size");
-        UIHelpers.LabelValue("  R", "Rotate Pattern (editing)");
-        UIHelpers.LabelValue("  Esc", "Exit Edit/Cinematic");
+        UIHelpers.LabelValue("  Ctrl+Z", "Undo Drawing");
+        UIHelpers.LabelValue("  R", "Rotate (over pad)");
+        UIHelpers.LabelValue("  Esc", "Close Pad / Cinematic");
 
         ImGui.End();
     }

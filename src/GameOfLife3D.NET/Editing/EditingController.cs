@@ -1,6 +1,4 @@
-using System.Numerics;
 using System.Runtime.InteropServices;
-using GameOfLife3D.NET.Camera;
 using GameOfLife3D.NET.Engine;
 using GameOfLife3D.NET.Rendering;
 
@@ -21,10 +19,6 @@ public sealed class EditingController
 
     private readonly GameEngine _engine;
     private readonly Renderer3D _renderer;
-    private readonly GridRayCaster _rayCaster;
-    private readonly CameraController _camera;
-    private CameraState? _preEditCameraState;
-    private bool _preEditAutoOrbit;
     private int _brushSize = 1;
     // Copies of generation 0, oldest first.
     private readonly List<bool[,]> _history = new();
@@ -55,39 +49,14 @@ public sealed class EditingController
     /// Invoked when the pad opens, after an edit to generation 0 (which drops
     /// every computed generation after it) and when the tower grows.
     /// </summary>
-    public Action? OnPatternEdited { get; set; }
+    public Action? OnTowerChanged { get; set; }
 
     public EditTool CurrentTool { get; set; } = EditTool.Toggle;
 
-    public EditingController(GameEngine engine, Renderer3D renderer, GridRayCaster rayCaster, CameraController camera)
+    public EditingController(GameEngine engine, Renderer3D renderer)
     {
         _engine = engine;
         _renderer = renderer;
-        _rayCaster = rayCaster;
-        _camera = camera;
-    }
-
-    public bool TryActivate(bool isPlaying, int displayStart, int gridSize)
-    {
-        // Editing only available when paused and viewing generation 0
-        if (isPlaying || displayStart != 0)
-            return false;
-
-        Activate();
-
-        // Save camera state and snap to top-down view for easy grid editing
-        _preEditCameraState = _camera.GetState();
-        _preEditAutoOrbit = _camera.IsAutoOrbitEnabled;
-        _camera.StopAutoOrbit();
-        _camera.SetState(new CameraState
-        {
-            Target = new Vector3(0, 0, 0),
-            Distance = gridSize * 0.75f,
-            Phi = 0.1f,
-            Theta = 0f,
-        });
-
-        return true;
     }
 
     /// <summary>Opens the pad, on a blank grid if there is no pattern.</summary>
@@ -98,7 +67,7 @@ public sealed class EditingController
         IsActive = true;
         TargetHeight = Math.Max(MinTowerHeight, _engine.GenerationCount);
         EnsureStartingGrid();
-        OnPatternEdited?.Invoke();
+        OnTowerChanged?.Invoke();
     }
 
     /// <summary>
@@ -111,7 +80,7 @@ public sealed class EditingController
 
         EnsureStartingGrid();
         if (Grow(growthBudget))
-            OnPatternEdited?.Invoke();
+            OnTowerChanged?.Invoke();
     }
 
     /// <summary>Closes the pad, first finishing the tower however long it takes.</summary>
@@ -121,19 +90,8 @@ public sealed class EditingController
 
         EndStroke();
         if (Grow(Timeout.InfiniteTimeSpan))
-            OnPatternEdited?.Invoke();
+            OnTowerChanged?.Invoke();
         IsActive = false;
-        _renderer.ClearPreviewCells();
-
-        // Restore camera to pre-edit state
-        if (_preEditCameraState != null)
-        {
-            _camera.SetState(_preEditCameraState);
-            _preEditCameraState = null;
-        }
-
-        if (_preEditAutoOrbit)
-            _camera.StartAutoOrbit();
     }
 
     /// <summary>
@@ -263,7 +221,7 @@ public sealed class EditingController
         _engine.SetCellsInGen0(changes);
         _lastSeen = (bool[,])gen0.Cells.Clone();
         _renderer.InvalidateState();
-        OnPatternEdited?.Invoke();
+        OnTowerChanged?.Invoke();
         return true;
     }
 
@@ -344,30 +302,6 @@ public sealed class EditingController
     private static bool IsInGrid(Vector2Int cell, int gridSize) =>
         cell.X >= 0 && cell.X < gridSize && cell.Y >= 0 && cell.Y < gridSize;
 
-    public void HandleClick(float screenX, float screenY, Matrix4x4 view, Matrix4x4 proj, int viewportW, int viewportH, int gridSize)
-    {
-        if (!IsActive) return;
-
-        var cell = _rayCaster.ScreenToGrid(screenX, screenY, view, proj, viewportW, viewportH, gridSize);
-        if (cell == null) return;
-
-        ApplyBrush(cell.Value, gridSize);
-    }
-
-    public void HandleMouseMove(float screenX, float screenY, Matrix4x4 view, Matrix4x4 proj, int viewportW, int viewportH, int gridSize)
-    {
-        if (!IsActive) return;
-
-        var cell = _rayCaster.ScreenToGrid(screenX, screenY, view, proj, viewportW, viewportH, gridSize);
-        if (cell == null)
-        {
-            _renderer.ClearPreviewCells();
-            return;
-        }
-
-        UpdatePreview(cell.Value, gridSize);
-    }
-
     /// <summary>
     /// In-bounds cells of the BrushSize × BrushSize square under the cursor.
     /// Even sizes have no middle cell, so they extend one further in +X/+Z.
@@ -378,43 +312,5 @@ public sealed class EditingController
         for (int gx = Math.Max(startX, 0); gx < Math.Min(startX + BrushSize, gridSize); gx++)
             for (int gz = Math.Max(startZ, 0); gz < Math.Min(startZ + BrushSize, gridSize); gz++)
                 yield return new Vector2Int(gx, gz);
-    }
-
-    private void ApplyBrush(Vector2Int center, int gridSize)
-    {
-        ForgetHistoryIfReplaced();
-        var gen0 = _engine.GetGeneration(0);
-        if (gen0 == null) return;
-
-        ApplyEdits(BrushCells(center, gridSize).Select(cell => (cell.X, cell.Y, CurrentTool switch
-        {
-            EditTool.Draw => true,
-            EditTool.Erase => false,
-            _ => !gen0.Cells[cell.X, cell.Y],
-        })));
-    }
-
-    private void UpdatePreview(Vector2Int center, int gridSize)
-    {
-        var previewList = new List<InstanceData>();
-        float halfSize = gridSize / 2f;
-
-        foreach (var (gx, gz) in BrushCells(center, gridSize))
-        {
-            previewList.Add(new InstanceData
-            {
-                Position = new Vector3(gx - halfSize, 0, gz - halfSize),
-                GenerationT = -1.0f, // Marker for preview
-            });
-        }
-
-        if (previewList.Count > 0)
-        {
-            _renderer.SetPreviewCells(previewList.ToArray());
-        }
-        else
-        {
-            _renderer.ClearPreviewCells();
-        }
     }
 }
