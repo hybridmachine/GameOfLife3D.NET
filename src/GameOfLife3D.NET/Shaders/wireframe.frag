@@ -75,10 +75,6 @@ void main()
     if (uClipEnabled && vWorldPosition.y > uClipY)
         discard;
 
-    // Skip wireframe for preview cells
-    if (vGenerationT < 0.0)
-        discard;
-
     vec3 color;
     if (uColorCycling)
     {

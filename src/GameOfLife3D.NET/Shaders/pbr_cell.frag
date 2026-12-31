@@ -102,8 +102,6 @@ void main()
     if (uClipEnabled && vWorldPosition.y > uClipY)
         discard;
 
-    bool isPreview = vGenerationT < 0.0;
-
     vec3 N = normalize(vNormal);
 
     // ── Textures (triplanar projection) ──────────────────────────────────────
@@ -119,12 +117,10 @@ void main()
 
     // ── Base color ─────────────────────────────────────────────────────────────
     // A PBR material's base_color and lighting alone define the cell — color
-    // cycling is ignored. Preview cells keep their teal tint for legibility.
+    // cycling is ignored.
     vec3 baseColor = uBaseColor;
-    if (uHasTexBaseColor && !isPreview)
+    if (uHasTexBaseColor)
         baseColor *= triplanarSample(uTexBaseColor, vLocalPosition, uTextureScale, triWeights).rgb;
-    if (isPreview)
-        baseColor = vec3(0.0, 1.0, 0.7);
 
     float metalness = uBaseMetalness;
     if (uHasTexMetalness)
@@ -249,8 +245,7 @@ void main()
     // ── Compose ───────────────────────────────────────────────────────────────
     vec3 lit = directLight + ambient + emission;
 
-    float alpha = isPreview ? 0.3 : 1.0;
-    alpha *= uGeometryOpacity * opacitySample;
+    float alpha = uGeometryOpacity * opacitySample;
 
     // Generation fade-in
     if (uFadeGeneration >= 0.0 && abs(vGenerationT - uFadeGeneration) < 0.5)
@@ -261,7 +256,6 @@ void main()
     {
         float fogFactor = clamp((vViewDistance - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         lit = mix(lit, uFogColor, fogFactor);
-        if (isPreview) alpha = mix(alpha, 0.0, fogFactor);
     }
 
     FragColor = vec4(lit, alpha * uGlobalAlpha);
