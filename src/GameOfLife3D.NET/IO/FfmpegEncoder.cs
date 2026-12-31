@@ -214,6 +214,10 @@ public sealed class FfmpegEncoder : IVideoEncoder
             VideoCodec.H264Mp4 => "-c:v libx264 -pix_fmt yuv420p -preset ultrafast -crf 20 -movflags +faststart",
             _ => throw new ArgumentOutOfRangeException(nameof(codec)),
         };
+        // H.264 with yuv420p rejects odd dimensions, which any resizable window
+        // can have; crop the extra pixel column/row.
+        if (codec == VideoCodec.H264Mp4 && (w % 2 != 0 || h % 2 != 0))
+            videoArgs = $"-vf crop={w - w % 2}:{h - h % 2}:0:0 {videoArgs}";
         return $"{input} {videoArgs} -an \"{output}\"";
     }
 

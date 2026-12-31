@@ -6,6 +6,10 @@ public static class CellMeshGeometryFactory
 {
     public const int BeveledCubeRenderFallbackThreshold = 500_000;
 
+    // Beveled cubes give way to plain ones earlier than the other shapes: the
+    // bevel is hard to see at this density, yet costs up to 1.8x the frame time.
+    public const int BeveledCubeMeshThreshold = 150_000;
+
     private const float Phi = 1.6180339887f;
     private const float IcosahedronScale = 0.5f / Phi;
 
@@ -58,20 +62,23 @@ public static class CellMeshGeometryFactory
     };
 
     /// <summary>
-    /// Above <see cref="BeveledCubeRenderFallbackThreshold"/> instances,
-    /// high-poly shapes fall back to cheaper analogues so vertex cost stays
-    /// bounded at extreme cell counts: BeveledCube→Cube, Sphere→Icosahedron,
-    /// Capsule→Octahedron, Dodecahedron→Cube. Low-poly shapes render as
-    /// selected at any count.
+    /// High-poly shapes fall back to cheaper analogues so vertex cost stays
+    /// bounded at high cell counts: BeveledCube→Cube above
+    /// <see cref="BeveledCubeMeshThreshold"/> instances; Sphere→Icosahedron,
+    /// Capsule→Octahedron and Dodecahedron→Cube above
+    /// <see cref="BeveledCubeRenderFallbackThreshold"/>. Low-poly shapes
+    /// render as selected at any count.
     /// </summary>
     public static CellShape ResolveRenderShape(CellShape shape, int instanceCount)
     {
+        if (shape == CellShape.BeveledCube)
+            return instanceCount > BeveledCubeMeshThreshold ? CellShape.Cube : shape;
+
         if (instanceCount <= BeveledCubeRenderFallbackThreshold)
             return shape;
 
         return shape switch
         {
-            CellShape.BeveledCube => CellShape.Cube,
             CellShape.Sphere => CellShape.Icosahedron,
             CellShape.Capsule => CellShape.Octahedron,
             CellShape.Dodecahedron => CellShape.Cube,

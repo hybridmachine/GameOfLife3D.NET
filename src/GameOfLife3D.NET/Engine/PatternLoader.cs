@@ -172,7 +172,8 @@ public sealed class PatternLoader
         string? Author,
         string? Category,
         int? Period,
-        string? Description);
+        string? Description,
+        Rule? Rule);
 
     /// <summary>
     /// Parses an RLE file into a cell grid plus the metadata recovered from its
@@ -191,6 +192,7 @@ public sealed class PatternLoader
         string? author = null;
         string? category = null;
         int? period = null;
+        Rule? rule = null;
         var descriptionLines = new List<string>();
 
         foreach (var line in lines)
@@ -230,6 +232,7 @@ public sealed class PatternLoader
                     width = int.Parse(match.Groups[1].Value);
                     height = int.Parse(match.Groups[2].Value);
                 }
+                rule = ParseRule(line);
                 break;
             }
         }
@@ -282,7 +285,28 @@ public sealed class PatternLoader
 
         done:
         string? description = descriptionLines.Count > 0 ? string.Join(" ", descriptionLines) : null;
-        return (pattern, new RleHeader(width, height, name, author, category, period, description));
+        return (pattern, new RleHeader(width, height, name, author, category, period, description, rule));
+    }
+
+    /// <summary>
+    /// Reads the rule from an RLE "x = …" header line, in B/S ("B36/S23") or
+    /// S/B ("23/36") notation. Returns null if it is absent or isn't a plain
+    /// totalistic rule, in which case the caller keeps the current one.
+    /// </summary>
+    private static Rule? ParseRule(string headerLine)
+    {
+        const System.Text.RegularExpressions.RegexOptions options = System.Text.RegularExpressions.RegexOptions.IgnoreCase;
+        // An optional ":T100,100"-style suffix describes a bounded grid.
+        var bs = System.Text.RegularExpressions.Regex.Match(headerLine, @"rule\s*=\s*B([0-8]*)/?S([0-8]*)\s*(?::.*)?$", options);
+        var sb = System.Text.RegularExpressions.Regex.Match(headerLine, @"rule\s*=\s*([0-8]*)/([0-8]*)\s*(?::.*)?$", options);
+
+        string birth, survival;
+        if (bs.Success) (birth, survival) = (bs.Groups[1].Value, bs.Groups[2].Value);
+        else if (sb.Success) (birth, survival) = (sb.Groups[2].Value, sb.Groups[1].Value);
+        else return null;
+
+        static int[] Digits(string s) => [.. s.Select(c => c - '0').Distinct()];
+        return new Rule($"B{birth}/S{survival}", Digits(birth), Digits(survival));
     }
 
     /// <summary>
@@ -298,6 +322,7 @@ public sealed class PatternLoader
         string? author = null;
         string? category = null;
         int? period = null;
+        Rule? rule = null;
         var descriptionLines = new List<string>();
 
         foreach (var line in lines)
@@ -333,12 +358,13 @@ public sealed class PatternLoader
                     width = int.Parse(match.Groups[1].Value);
                     height = int.Parse(match.Groups[2].Value);
                 }
+                rule = ParseRule(line);
                 break;
             }
         }
 
         string? description = descriptionLines.Count > 0 ? string.Join(" ", descriptionLines) : null;
-        return new RleHeader(width, height, name, author, category, period, description);
+        return new RleHeader(width, height, name, author, category, period, description, rule);
     }
 
     public static string ExportRLE(bool[,] grid, string ruleString)

@@ -51,7 +51,7 @@ Program.cs → App.cs (orchestrator, ~870 lines: window/input/loop, mode toggles
     │   └── GridRayCaster.cs          → Mouse-ray → grid cell hit test
     ├── Rendering/Renderer3D.cs       → Frame coordinator
     │   ├── InstancedCubeRenderer     → 4M-instance VBO, BufferSubData uploads
-    │   ├── BeveledCubeMesh/CubeMesh  → Two cube LODs (beveled below 500k cells)
+    │   ├── BeveledCubeMesh/CubeMesh  → Two cube LODs (beveled below 150k cells)
     │   ├── GridRenderer              → Base plane grid lines
     │   ├── ReflectiveFloorRenderer   → Off / Grid / Reflective floor; reflection
     │   │                               pass skipped above 500k instances
@@ -86,7 +86,7 @@ Program.cs → App.cs (orchestrator, ~870 lines: window/input/loop, mode toggles
 - **PBR materials**: `MaterialImporter` reads OpenPBR `.mtlx` / `.pbr.json` into `CellMaterial`; `Renderer3D.UploadPbrMaterialUniforms` feeds `pbr_cell.frag` for both the main and reflection passes. Texture maps load through `MaterialTextureCache` (fixed units 4–9) and are projected shader-side via triplanar mapping (`triplanar.glsl`, no mesh UVs); semantics are constant × sample, with non-identity constants promoted to 1/white when a texture connects. Sample materials live in `resources/materials/` (regenerate textures with `./.venv/bin/python resources/materials/generate.py`).
 - **Embedded assets**: `resources/2k_stars_milky_way.jpg` (skybox), `resources/patterns/*.rle`, and `Fonts/fa-solid-900.ttf` are linked into the assembly via `EmbeddedResource Link=...` in the .csproj.
 - **Instance buffer**: pre-allocated 4M-cell VBO; `BufferSubData` per upload; dirty flags on `Renderer3D` (`_lastDisplayStart/End`, `_lastGenerationCount`) avoid redundant GPU uploads.
-- **LOD threshold**: above 500k instances, the renderer swaps high-poly shapes for cheaper ones (beveled cube→cube, sphere→icosahedron, capsule→octahedron, dodecahedron→cube via `CellMeshGeometryFactory.ResolveRenderShape`), skips the reflective floor pass, and drops bloom to 1/8-res/4-pass — keep these consumers of `CellMeshGeometryFactory.BeveledCubeRenderFallbackThreshold` in sync. Below 500k the reflection pass also auto-steps its resolution down at 100k/250k instances and always renders reflections with the plain cube mesh.
+- **LOD threshold**: beveled cubes render as plain cubes above 150k instances (`BeveledCubeMeshThreshold`). Above 500k, the renderer also swaps the other high-poly shapes for cheaper ones (sphere→icosahedron, capsule→octahedron, dodecahedron→cube via `CellMeshGeometryFactory.ResolveRenderShape`), skips the reflective floor pass, and drops bloom to 1/8-res/4-pass — keep these consumers of `CellMeshGeometryFactory.BeveledCubeRenderFallbackThreshold` in sync. Below 500k the reflection pass also auto-steps its resolution down at 100k/250k instances and always renders reflections with the plain cube mesh.
 - **Input arbitration**: `ImGui.GetIO().WantCaptureMouse/WantCaptureKeyboard` is checked before camera, edit, and cinematic controllers consume input.
 - **Wireframe**: same instance buffer, `glPolygonMode(GL_LINE)` + `glPolygonOffset` to avoid z-fighting.
 - **Generation labels**: world-to-screen projection then `ImGui.GetForegroundDrawList().AddText()` — they live in the ImGui overlay, not the GL scene.

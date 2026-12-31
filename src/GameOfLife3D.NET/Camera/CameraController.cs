@@ -15,7 +15,13 @@ public sealed class CameraController
 
     private float _panSpeed = 0.1f;
     private float _rotateSpeed = 0.01f;
-    private float _moveSpeed = 0.5f;
+
+    // Keyboard speeds are per second so they don't depend on the frame rate.
+    private const float KeyMoveSpeed = 30f;
+    private const float KeyRotateSpeed = 1.2f;
+    // Longest frame the keys act on, so a hitch can't fling the camera.
+    private const float MaxKeyFrameDelta = 0.1f;
+
     private bool _autoOrbitEnabled = true;
     public bool IsAutoOrbitEnabled => _autoOrbitEnabled;
 
@@ -46,6 +52,9 @@ public sealed class CameraController
     public Vector3 Position => _cameraPosition;
     public Vector3 Target => _target;
     public bool IsFlythroughActive => _flythroughActive;
+
+    /// <summary>While editing, R rotates the pattern, so it must not also raise the camera.</summary>
+    public bool IsEditModeActive { get; set; }
     public float AspectRatio { set => _aspectRatio = value; }
 
     public CameraController()
@@ -148,25 +157,25 @@ public sealed class CameraController
         var up = Vector3.UnitY;
         var move = Vector3.Zero;
         bool hasKeyboardCameraInput = false;
-        bool shortcutModifierDown = IsShortcutModifierDown();
+        float keyDelta = Math.Min(deltaTime, MaxKeyFrameDelta);
 
         if (IsKeyDown(Key.W) || IsKeyDown(Key.Up)) { move += forward; hasKeyboardCameraInput = true; }
         if (IsKeyDown(Key.S) || IsKeyDown(Key.Down)) { move -= forward; hasKeyboardCameraInput = true; }
         if (IsKeyDown(Key.A) || IsKeyDown(Key.Left)) { move -= right; hasKeyboardCameraInput = true; }
         if (IsKeyDown(Key.D) || IsKeyDown(Key.Right)) { move += right; hasKeyboardCameraInput = true; }
-        if (IsKeyDown(Key.R) && !shortcutModifierDown) { move += up; hasKeyboardCameraInput = true; }
+        if (IsKeyDown(Key.R) && IsRaiseKeyAvailable()) { move += up; hasKeyboardCameraInput = true; }
         if (IsKeyDown(Key.C)) { move -= up; hasKeyboardCameraInput = true; }
 
         if (IsKeyDown(Key.Q))
         {
             hasKeyboardCameraInput = true;
-            _theta -= _rotateSpeed * 2;
+            _theta -= KeyRotateSpeed * keyDelta;
             UpdateCameraPosition();
         }
         if (IsKeyDown(Key.E))
         {
             hasKeyboardCameraInput = true;
-            _theta += _rotateSpeed * 2;
+            _theta += KeyRotateSpeed * keyDelta;
             UpdateCameraPosition();
         }
 
@@ -177,7 +186,7 @@ public sealed class CameraController
 
         if (move.LengthSquared() > 0)
         {
-            move = Vector3.Normalize(move) * _moveSpeed;
+            move = Vector3.Normalize(move) * KeyMoveSpeed * keyDelta;
             _target += move;
             UpdateCameraPosition();
         }
@@ -258,7 +267,7 @@ public sealed class CameraController
     private void OnKeyDown(IKeyboard keyboard, Key key, int scancode)
     {
         _keysDown.Add(key);
-        if (!_imGuiWantsKeyboard && IsCameraControlKey(key) && !(key == Key.R && IsShortcutModifierDown()))
+        if (!_imGuiWantsKeyboard && IsCameraControlKey(key) && (key != Key.R || IsRaiseKeyAvailable()))
         {
             StopAutoOrbit();
         }
@@ -331,6 +340,8 @@ public sealed class CameraController
     private bool IsShortcutModifierDown() =>
         IsKeyDown(Key.ControlLeft) || IsKeyDown(Key.ControlRight) ||
         IsKeyDown(Key.SuperLeft) || IsKeyDown(Key.SuperRight);
+
+    private bool IsRaiseKeyAvailable() => !IsEditModeActive && !IsShortcutModifierDown();
 
     private static bool IsCameraControlKey(Key key) => key is
         Key.W or Key.A or Key.S or Key.D or

@@ -45,6 +45,7 @@ public sealed class CinematicController
     private List<Vector3>? _savedGradientStops;
     private int _lastPaletteIndex = -1;
     private CellShape? _savedShape;
+    private (int[] Birth, int[] Survival)? _savedRule;
     private int _lastShapeIndex = -1;
 
     // Falling-cells transition state
@@ -83,6 +84,7 @@ public sealed class CinematicController
         _savedGradientStops = new List<Vector3>(_renderer.Settings.GradientStops);
         _lastPaletteIndex = ResolveCurrentPaletteIndex(_renderer.Settings.GradientStops);
         _savedShape = _renderer.Settings.Shape;
+        _savedRule = (_engine.BirthRule, _engine.SurvivalRule);
         _lastShapeIndex = Array.IndexOf(AllCellShapes, _renderer.Settings.Shape);
         _ui.Pause();
         StartNewCycle(currentTime);
@@ -119,6 +121,8 @@ public sealed class CinematicController
             _savedShape = null;
             _lastShapeIndex = -1;
         }
+
+        RestoreRule();
 
         _ui.SyncDisplayRange();
     }
@@ -228,6 +232,28 @@ public sealed class CinematicController
         _physics.Initialize(_fallingPositions.AsSpan(0, count), _fallingGenT.AsSpan(0, count));
     }
 
+    /// <summary>
+    /// Puts back the rule that was active before the show. The last pattern
+    /// stays on screen, so it is recomputed if that rule differs from its own.
+    /// </summary>
+    private void RestoreRule()
+    {
+        if (_savedRule is not { } rule) return;
+        _savedRule = null;
+
+        string shownRule = _engine.RuleString;
+        _engine.SetRule(rule.Birth, rule.Survival);
+        _ui.SyncSimulationMenu();
+
+        if (_engine.RuleString != shownRule && _engine.GetGeneration(0) is { } gen0)
+        {
+            int count = _engine.GenerationCount;
+            _engine.InitializeFromPattern(gen0.Cells);
+            _engine.ComputeGenerations(count);
+            _renderer.InvalidateState();
+        }
+    }
+
     private void StartNewCycle(double currentTime)
     {
         ApplyNextPalette();
@@ -263,6 +289,10 @@ public sealed class CinematicController
         if (pattern == null)
             return false;
 
+        // The curated patterns only behave as intended under their own rule;
+        // the ones without an RLE file are all Conway patterns.
+        var rule = _patternLibrary.Get(patternId)?.Rule ?? RulePresets.All["conway"];
+        _engine.SetRule(rule.Birth, rule.Survival);
         _engine.InitializeFromPattern(pattern);
         _engine.ComputeGenerations(PrecomputeCount);
 
@@ -275,6 +305,10 @@ public sealed class CinematicController
 
     private bool TryStartRandomCycle(double currentTime)
     {
+        // Random seeds run under the user's own rule.
+        if (_savedRule is { } rule)
+            _engine.SetRule(rule.Birth, rule.Survival);
+
         for (int attempt = 0; attempt < MaxRetries; attempt++)
         {
             float density = Random.Shared.NextSingle() * (MaxDensity - MinDensity) + MinDensity;

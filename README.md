@@ -32,7 +32,9 @@ A 3D visualization of Conway's Game of Life built with .NET 10, Silk.NET, and Op
 | Scroll wheel | Zoom |
 | WASD | Move camera |
 | Q / E | Rotate camera |
-| R / F | Camera up / down |
+| R / C | Camera up / down |
+| F | Toggle flythrough |
+| B | Toggle edit mode (R rotates the pattern while editing) |
 | 0 | Restart auto orbit |
 | Space | Play / Pause |
 | Ctrl+R | Record video |

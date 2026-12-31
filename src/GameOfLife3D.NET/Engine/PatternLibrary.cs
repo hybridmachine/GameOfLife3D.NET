@@ -61,7 +61,8 @@ public sealed class PatternLibrary
                     header.Period,
                     header.Author,
                     header.Description,
-                    resourceName);
+                    resourceName,
+                    header.Rule);
 
                 _byId[id] = metadata;
                 _ordered.Add(metadata);

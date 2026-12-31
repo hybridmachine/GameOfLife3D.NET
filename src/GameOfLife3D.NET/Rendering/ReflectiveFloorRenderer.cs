@@ -65,8 +65,7 @@ public sealed class ReflectiveFloorRenderer : IDisposable
     public void Resize(int mainWidth, int mainHeight, float resolutionScale)
     {
         bool sizeChanged = mainWidth != _mainWidth || mainHeight != _mainHeight;
-        bool scaleChanged = Math.Abs(resolutionScale - _lastResolutionScale) > 0.001f;
-        if (!sizeChanged && !scaleChanged) return;
+        if (!sizeChanged && !ScaleChanged(resolutionScale)) return;
 
         _mainWidth = mainWidth;
         _mainHeight = mainHeight;
@@ -76,10 +75,17 @@ public sealed class ReflectiveFloorRenderer : IDisposable
 
     public void EnsureScale(float resolutionScale)
     {
-        if (Math.Abs(resolutionScale - _lastResolutionScale) <= 0.001f) return;
+        if (!ScaleChanged(resolutionScale)) return;
         DeleteReflectionFbo();
         CreateReflectionFbo(resolutionScale);
     }
+
+    private static float ClampScale(float resolutionScale) => Math.Clamp(resolutionScale, 0.25f, 1f);
+
+    // Compares clamped values: an out-of-range request would otherwise never
+    // match the stored scale and would recreate the FBO every frame.
+    private bool ScaleChanged(float resolutionScale) =>
+        Math.Abs(ClampScale(resolutionScale) - _lastResolutionScale) > 0.001f;
 
     private unsafe void CreateQuad()
     {
@@ -127,7 +133,7 @@ public sealed class ReflectiveFloorRenderer : IDisposable
 
     private unsafe void CreateReflectionFbo(float resolutionScale)
     {
-        float clamped = Math.Clamp(resolutionScale, 0.25f, 1f);
+        float clamped = ClampScale(resolutionScale);
         _lastResolutionScale = clamped;
         _reflectWidth = Math.Max(1, (int)(_mainWidth * clamped));
         _reflectHeight = Math.Max(1, (int)(_mainHeight * clamped));

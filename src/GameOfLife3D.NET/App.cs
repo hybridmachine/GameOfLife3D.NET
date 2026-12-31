@@ -42,7 +42,7 @@ public sealed class App : IDisposable
     private bool _f12WasDown;
 
     // Key edge detection for edit mode
-    private bool _eWasDown;
+    private bool _bWasDown;
     private bool _leftBracketWasDown;
     private bool _rightBracketWasDown;
     private bool _rWasDown;
@@ -172,6 +172,7 @@ public sealed class App : IDisposable
         // Initialize UI
         _ui = new ImGuiUI(_engine, _renderer, _camera, _patternLoader, _patternLibrary, _editController);
         _ui.SyncDisplayRange();
+        _editController.OnPatternEdited = _ui.SyncDisplayRange;
         _ui.OnScreenshotRequested = TakeScreenshot;
         _ui.OnExitRequested = () => _exitRequested = true;
         _ui.OnCinematicToggleRequested = ToggleCinematicMode;
@@ -279,7 +280,7 @@ public sealed class App : IDisposable
         {
             _spaceWasDown = false;
             _f12WasDown = false;
-            _eWasDown = false;
+            _bWasDown = false;
             _leftBracketWasDown = false;
             _rightBracketWasDown = false;
             _rWasDown = false;
@@ -290,6 +291,7 @@ public sealed class App : IDisposable
         }
 
         // Update systems — same path whether recording or not.
+        _camera.IsEditModeActive = _editController is { IsActive: true };
         _camera.Update((float)frameDelta);
         _ui.Tick(currentTime);
         _cinematic?.Update(currentTime);
@@ -414,7 +416,7 @@ public sealed class App : IDisposable
     {
         bool spaceDown = false;
         bool f12Down = false;
-        bool eDown = false;
+        bool bDown = false;
         bool leftBracketDown = false;
         bool rightBracketDown = false;
         bool rDown = false;
@@ -427,7 +429,7 @@ public sealed class App : IDisposable
         {
             if (keyboard.IsKeyPressed(Key.Space)) spaceDown = true;
             if (keyboard.IsKeyPressed(Key.F12)) f12Down = true;
-            if (keyboard.IsKeyPressed(Key.E)) eDown = true;
+            if (keyboard.IsKeyPressed(Key.B)) bDown = true;
             if (keyboard.IsKeyPressed(Key.LeftBracket)) leftBracketDown = true;
             if (keyboard.IsKeyPressed(Key.RightBracket)) rightBracketDown = true;
             if (keyboard.IsKeyPressed(Key.R)) rDown = true;
@@ -446,15 +448,15 @@ public sealed class App : IDisposable
             TakeScreenshot();
         _f12WasDown = f12Down;
 
-        // E: toggle edit mode
-        if (eDown && !_eWasDown && _editController != null)
+        // B: toggle edit mode
+        if (bDown && !_bWasDown && _editController != null)
         {
             if (_editController.IsActive)
                 _editController.Deactivate();
             else
                 _editController.TryActivate(_ui!.IsPlaying, _ui!.DisplayStart, _engine!.GridSize);
         }
-        _eWasDown = eDown;
+        _bWasDown = bDown;
 
         // [/]: brush size
         if (leftBracketDown && !_leftBracketWasDown && _editController is { IsActive: true })
