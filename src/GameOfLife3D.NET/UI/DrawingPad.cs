@@ -32,6 +32,7 @@ public sealed class DrawingPad : IDisposable
     private Generation? _uploaded;
     private uint[] _pixels = [];
     private bool _isWindowHovered;
+    private float _titleBarBottom;
 
     /// <summary>True while the cursor is over the open window or a stroke is active.</summary>
     public bool IsHovered => _editor.IsActive && (_isWindowHovered || _editor.IsStrokeActive);
@@ -62,9 +63,15 @@ public sealed class DrawingPad : IDisposable
 
         PlaceWindow(windowWidth, windowHeight);
 
+        var flags = ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoCollapse;
+        // Only the title bar moves the pad, so a stroke that starts just
+        // outside the canvas doesn't.
+        if (ImGui.GetIO().MousePos.Y >= _titleBarBottom)
+            flags |= ImGuiWindowFlags.NoMove;
+
         bool open = true;
-        ImGui.Begin("Drawing Pad", ref open,
-            ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoCollapse);
+        ImGui.Begin("Drawing Pad", ref open, flags);
+        _titleBarBottom = ImGui.GetWindowPos().Y + ImGui.GetFrameHeight();
 
         // The pad always opens showing the whole grid.
         if (ImGui.IsWindowAppearing())
@@ -92,12 +99,20 @@ public sealed class DrawingPad : IDisposable
     {
         var chrome = WindowSizeFor(0f);
         float bottom = windowHeight - UILayoutMetrics.StatusBarHeight - UILayoutMetrics.TimelineBarHeight - WindowGap;
-        float top = ImGui.GetFrameHeight() + WindowGap; // below the menu bar
+        float menuBarHeight = ImGui.GetFrameHeight();
+        float top = menuBarHeight + WindowGap;
         float canvas = MathF.Min(
             ImGui.GetTextLineHeight() * DefaultCanvasLines,
             MathF.Min(bottom - top - chrome.Y, windowWidth - 2 * WindowGap - chrome.X));
 
-        ImGui.SetNextWindowSizeConstraints(WindowSizeFor(MinCanvas()), new Vector2(float.MaxValue));
+        // Always fits between the menu bar and the status bar, which is drawn on
+        // top, so that the title bar and the bottom row can both be in view. A
+        // minimized app window can have no size, which must not shrink the pad.
+        var minSize = WindowSizeFor(MinCanvas());
+        var maxSize = windowHeight > 0
+            ? Vector2.Max(minSize, new Vector2(windowWidth, windowHeight - UILayoutMetrics.StatusBarHeight - menuBarHeight))
+            : new Vector2(float.MaxValue);
+        ImGui.SetNextWindowSizeConstraints(minSize, maxSize);
         ImGui.SetNextWindowSize(WindowSizeFor(canvas), ImGuiCond.FirstUseEver);
         ImGui.SetNextWindowPos(new Vector2(WindowGap, bottom), ImGuiCond.FirstUseEver, new Vector2(0f, 1f));
     }
