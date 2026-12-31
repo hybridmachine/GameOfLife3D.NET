@@ -18,7 +18,7 @@ public sealed class ImGuiUI
     private readonly PatternLoader _patternLoader;
     private readonly PatternLibrary _patternLibrary;
     private readonly PatternLibraryState _patternLibState;
-    private readonly EditingController? _editController;
+    private readonly EditingController _editController;
     private readonly TimelineBar _timeline;
     private readonly StatusBar _statusBar;
 
@@ -198,7 +198,7 @@ public sealed class ImGuiUI
     /// </summary>
     public Action<CellMaterial?>? OnMaterialChanged { get; set; }
 
-    public ImGuiUI(GameEngine engine, Renderer3D renderer, CameraController camera, PatternLoader patternLoader, PatternLibrary patternLibrary, EditingController? editController = null)
+    public ImGuiUI(GameEngine engine, Renderer3D renderer, CameraController camera, PatternLoader patternLoader, PatternLibrary patternLibrary, EditingController editController)
     {
         _engine = engine;
         _renderer = renderer;
@@ -399,7 +399,7 @@ public sealed class ImGuiUI
 
         if (_isTimelineVisible)
             _timeline.Render(windowWidth, windowHeight);
-        _statusBar.ShowEditBadge = _editController?.IsActive ?? false;
+        _statusBar.ShowEditBadge = _editController.IsActive;
         _statusBar.Render(_displayStart, _displayEnd, _engine.RuleString,
             _renderer.GetVisibleCellCount(), windowWidth, windowHeight);
     }
@@ -680,12 +680,6 @@ public sealed class ImGuiUI
         if (!ImGui.BeginMenu("Edit"))
             return;
 
-        if (_editController == null)
-        {
-            ImGui.EndMenu();
-            return;
-        }
-
         bool isActive = _editController.IsActive;
 
         if (ImGui.MenuItem("Drawing Pad", "B", isActive))
@@ -772,7 +766,7 @@ public sealed class ImGuiUI
                 {
                     _selectedGridSizeIdx = i;
                     int newSize = GridSizeValues[i];
-                    _editController?.ResizeGrid(newSize);
+                    _editController.ResizeGrid(newSize);
                     SyncDisplayRange();
                 }
             }
@@ -874,8 +868,7 @@ public sealed class ImGuiUI
             }
             else
             {
-                if (_editController is { IsActive: true })
-                    _editController.Deactivate();
+                _editController.Deactivate();
 
                 _isPlaying = false;
                 _timeline.SetPlaying(false);
