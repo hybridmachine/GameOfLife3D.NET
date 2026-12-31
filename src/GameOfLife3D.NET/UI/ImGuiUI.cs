@@ -772,8 +772,7 @@ public sealed class ImGuiUI
                 {
                     _selectedGridSizeIdx = i;
                     int newSize = GridSizeValues[i];
-                    _engine.SetGridSize(newSize);
-                    _renderer.SetGridSize(newSize);
+                    _editController?.ResizeGrid(newSize);
                     SyncDisplayRange();
                 }
             }

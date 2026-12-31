@@ -196,7 +196,7 @@ public class EditingTests
         Assert.False(_editor.CanUndo);
 
         Stroke(new Vector2Int(5, 5));
-        _engine.SetGridSize(25);
+        _editor.ResizeGrid(25);
         Assert.False(_editor.CanUndo);
         _editor.Undo();
         Assert.Equal(25, _engine.GridSize);
@@ -316,17 +316,19 @@ public class EditingTests
         _editor.BeginStroke(new(5, 5));
         _editor.ContinueStroke(new(9, 5));
         if (!padOpen) _editor.Deactivate();
+        var drawing = _engine.LiveCells(0);
 
         _editor.SetDrawingAside();
         Assert.False(_editor.IsActive);
-        var drawing = Tower();
+        var tower = Tower();
         PlayShow();
         _engine.SetRule("highlife");
 
         Assert.True(_editor.RestoreDrawing());
         Assert.False(_editor.IsActive);
         Assert.Equal(60, _engine.GenerationCount);
-        Assert.Equal(drawing, Tower());
+        Assert.Equal(drawing, _engine.LiveCells(0));
+        Assert.Equal(tower, Tower());
     }
 
     [Fact]
@@ -406,6 +408,51 @@ public class EditingTests
         var shown = Tower();
         Assert.False(_editor.RestoreDrawing());
         Assert.Equal(shown, Tower());
+    }
+
+    [Theory]
+    [InlineData(true, 75)]
+    [InlineData(false, 75)]
+    [InlineData(true, 75, 100)]
+    [InlineData(false, 75, 100)]
+    [InlineData(false, 75, 25)]
+    public void Shows_give_back_a_drawing_on_a_resized_grid(bool padOpen, params int[] sizes)
+    {
+        Stroke(new(20, 25), new(30, 25));
+        if (!padOpen) _editor.Deactivate();
+
+        foreach (int size in sizes) _editor.ResizeGrid(size);
+        var drawing = _engine.LiveCells(0);
+        Assert.Equal(11, drawing.Length);
+
+        for (int show = 0; show < 2; show++)
+        {
+            _editor.SetDrawingAside();
+            PlayShow();
+            Assert.True(_editor.RestoreDrawing());
+            Assert.Equal((sizes[^1], 50), (_engine.GridSize, _engine.GenerationCount));
+            Assert.Equal(drawing, _engine.LiveCells(0));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Resizing_does_not_turn_a_loaded_pattern_into_a_drawing(bool padOpen)
+    {
+        Stroke(new Vector2Int(5, 5));
+        if (!padOpen) _editor.Deactivate();
+        _engine.InitializeFromPattern(TestData.Grid("##", "##"));
+        _editor.Update(TimeSpan.Zero); // regrows part of the tower if the pad is open
+
+        _editor.ResizeGrid(75);
+
+        _editor.Update(Timeout.InfiniteTimeSpan);
+        Assert.Equal(4, _engine.LiveCells(0).Length);
+        Assert.Equal(padOpen ? 50 : 1, _engine.GenerationCount);
+        _editor.SetDrawingAside();
+        PlayShow();
+        Assert.False(_editor.RestoreDrawing());
     }
 
     /// <summary>Replaces the pattern and rule as cinematic mode does.</summary>

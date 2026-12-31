@@ -24,6 +24,9 @@ public sealed class EditingController
     private readonly List<bool[,]> _history = new();
     // Generation 0 as this controller last saw it. Replaced, never modified.
     private bool[,]? _lastSeen;
+    // True if generation 0 comes from the user's edits. Unlike the history,
+    // this outlives a grid resize.
+    private bool _isDrawing;
     private Vector2Int? _strokeCell;
     private bool[,]? _beforeStroke;
     private bool _strokeAlive;
@@ -97,6 +100,22 @@ public sealed class EditingController
     }
 
     /// <summary>
+    /// Resizes the grid around its pattern. This starts a new undo history, but
+    /// a drawing is still a drawing.
+    /// </summary>
+    public void ResizeGrid(int size)
+    {
+        ForgetHistoryIfReplaced();
+        bool wasDrawing = _isDrawing;
+
+        _engine.SetGridSize(size);
+        _renderer.SetGridSize(size);
+
+        ForgetHistoryIfReplaced();
+        _isDrawing = wasDrawing;
+    }
+
+    /// <summary>
     /// Closes the pad and keeps the user's drawing, if there is one, while
     /// cinematic mode loads its own patterns.
     /// </summary>
@@ -104,7 +123,7 @@ public sealed class EditingController
     {
         Deactivate();
         ForgetHistoryIfReplaced();
-        _setAside = _history.Count > 0
+        _setAside = _isDrawing
             ? (_lastSeen!, _engine.GenerationCount, [.. _history])
             : null;
     }
@@ -124,6 +143,7 @@ public sealed class EditingController
         _renderer.InvalidateState();
 
         _lastSeen = drawing.Cells;
+        _isDrawing = true;
         _history.Clear();
         _history.AddRange(drawing.History);
         return true;
@@ -255,6 +275,7 @@ public sealed class EditingController
         RaiseTarget(); // play may have added generations that are about to drop
         _engine.SetCellsInGen0(changes);
         _lastSeen = (bool[,])gen0.Cells.Clone();
+        _isDrawing = true;
         _renderer.InvalidateState();
         OnTowerChanged?.Invoke();
         return true;
@@ -291,7 +312,8 @@ public sealed class EditingController
 
     /// <summary>
     /// If generation 0 is no longer what this controller left, something else
-    /// loaded a pattern or resized the grid, so the history no longer applies.
+    /// loaded a pattern or resized the grid, so the history no longer applies
+    /// and, except in <see cref="ResizeGrid"/>, it isn't the user's drawing.
     /// Contents are compared because a rule change recreates the same grid.
     /// </summary>
     private void ForgetHistoryIfReplaced()
@@ -300,6 +322,7 @@ public sealed class EditingController
         if (SameCells(cells, _lastSeen)) return;
 
         _history.Clear();
+        _isDrawing = false;
         _strokeCell = null;
         _beforeStroke = null;
         _lastSeen = (bool[,]?)cells?.Clone();
