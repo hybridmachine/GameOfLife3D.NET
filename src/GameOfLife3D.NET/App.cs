@@ -245,7 +245,8 @@ public sealed class App : IDisposable
             _leftBracketWasDown = false;
             _rightBracketWasDown = false;
             _rWasDown = false;
-            _zWasDown = false;
+            // Real state: Ctrl+Z held past the end of a stroke must not undo it.
+            _zWasDown = IsAnyKeyPressed(Key.Z);
             _escWasDown = false;
             _zeroWasDown = false;
             _fWasDown = false;
