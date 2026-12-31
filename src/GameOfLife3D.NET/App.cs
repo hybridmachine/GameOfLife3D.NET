@@ -237,20 +237,22 @@ public sealed class App : IDisposable
         {
             HandleKeyboardShortcuts();
         }
-        else
+        else if (!ImGui.IsMouseReleased(ImGuiMouseButton.Left) && !ImGui.IsMouseReleased(ImGuiMouseButton.Right))
         {
-            _spaceWasDown = false;
-            _f12WasDown = false;
-            _bWasDown = false;
-            _leftBracketWasDown = false;
-            _rightBracketWasDown = false;
-            _rWasDown = false;
-            // Real state: Ctrl+Z held past the end of a stroke must not undo it.
+            // Keys held here must not count as pressed when ImGui lets go. It
+            // still has the keyboard in the frame a mouse button comes up, so a
+            // key first pressed in that frame is left for the next one.
+            _spaceWasDown = IsAnyKeyPressed(Key.Space);
+            _f12WasDown = IsAnyKeyPressed(Key.F12);
+            _bWasDown = IsAnyKeyPressed(Key.B);
+            _leftBracketWasDown = IsAnyKeyPressed(Key.LeftBracket);
+            _rightBracketWasDown = IsAnyKeyPressed(Key.RightBracket);
+            _rWasDown = IsAnyKeyPressed(Key.R);
             _zWasDown = IsAnyKeyPressed(Key.Z);
-            _escWasDown = false;
-            _zeroWasDown = false;
-            _fWasDown = false;
-            _tWasDown = false;
+            _escWasDown = IsAnyKeyPressed(Key.Escape);
+            _zeroWasDown = IsAnyKeyPressed(Key.Number0) || IsAnyKeyPressed(Key.Keypad0);
+            _fWasDown = IsAnyKeyPressed(Key.F);
+            _tWasDown = IsAnyKeyPressed(Key.T);
         }
 
         // Update systems — same path whether recording or not.
