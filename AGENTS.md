@@ -31,7 +31,7 @@ Use C# with nullable reference types and implicit usings enabled. Follow the exi
 
 ## Testing Guidelines
 
-Run `dotnet test` before submitting code. The suite covers the engine, patterns, sessions, falling-cells physics, instance rebuilds, editing, and camera keys, all without a window or GL context (see `Renderer3D.CreateWithoutGL`). It does not cover drawing, shaders, ImGui, or real input, so also manually exercise affected UI or rendering flows with `dotnet run --project src/GameOfLife3D.NET/`. For changes to patterns, sessions, screenshots, exports, or recording, verify the relevant save/load or file output path. Add tests for new behavior and bug fixes, with names that describe the behavior.
+Run `dotnet test` before submitting code. The suite covers the engine, patterns, sessions, falling-cells physics, instance rebuilds, drawing-pad strokes, undo and tower regrowth, pad zoom and pan, and camera keys, all without a window or GL context (see `Renderer3D.CreateWithoutGL`). It does not cover rendering, shaders, ImGui (including the drawing pad window), or real input, so also manually exercise affected UI or rendering flows with `dotnet run --project src/GameOfLife3D.NET/`. For changes to patterns, sessions, screenshots, exports, or recording, verify the relevant save/load or file output path. Add tests for new behavior and bug fixes, with names that describe the behavior.
 
 ## Commit & Pull Request Guidelines
 
