@@ -15,6 +15,8 @@ public enum EditTool
 
 public sealed class EditingController
 {
+    public const int MinTowerHeight = 50;
+    public static readonly TimeSpan GrowthBudget = TimeSpan.FromMilliseconds(8);
     private const int MaxUndoSteps = 100;
 
     private readonly GameEngine _engine;
@@ -33,6 +35,8 @@ public sealed class EditingController
     private bool _strokeAlive;
 
     public bool IsActive { get; private set; }
+    /// <summary>The number of generations the tower regrows to after an edit.</summary>
+    public int TargetHeight { get; private set; }
     public int BrushSize
     {
         get => _brushSize;
@@ -48,8 +52,8 @@ public sealed class EditingController
         }
     }
     /// <summary>
-    /// Invoked after an edit to generation 0, which drops every computed
-    /// generation after it.
+    /// Invoked when the pad opens, after an edit to generation 0 (which drops
+    /// every computed generation after it) and when the tower grows.
     /// </summary>
     public Action? OnPatternEdited { get; set; }
 
@@ -69,7 +73,7 @@ public sealed class EditingController
         if (isPlaying || displayStart != 0)
             return false;
 
-        IsActive = true;
+        Activate();
 
         // Save camera state and snap to top-down view for easy grid editing
         _preEditCameraState = _camera.GetState();
@@ -86,9 +90,38 @@ public sealed class EditingController
         return true;
     }
 
+    /// <summary>Opens the pad, on a blank grid if there is no pattern.</summary>
+    public void Activate()
+    {
+        if (IsActive) return;
+
+        IsActive = true;
+        TargetHeight = Math.Max(MinTowerHeight, _engine.GenerationCount);
+        EnsureStartingGrid();
+        OnPatternEdited?.Invoke();
+    }
+
+    /// <summary>
+    /// Regrows the tower toward <see cref="TargetHeight"/> for up to the given
+    /// time, adding at least one generation if any are missing.
+    /// </summary>
+    public void Update(TimeSpan growthBudget)
+    {
+        if (!IsActive) return;
+
+        EnsureStartingGrid();
+        if (Grow(growthBudget))
+            OnPatternEdited?.Invoke();
+    }
+
+    /// <summary>Closes the pad, first finishing the tower however long it takes.</summary>
     public void Deactivate()
     {
+        if (!IsActive) return;
+
         EndStroke();
+        if (Grow(Timeout.InfiniteTimeSpan))
+            OnPatternEdited?.Invoke();
         IsActive = false;
         _renderer.ClearPreviewCells();
 
@@ -226,10 +259,33 @@ public sealed class EditingController
         var changes = edits.Where(e => gen0.Cells[e.X, e.Y] != e.Alive).ToList();
         if (changes.Count == 0) return false;
 
+        RaiseTarget(); // play may have added generations that are about to drop
         _engine.SetCellsInGen0(changes);
         _lastSeen = (bool[,])gen0.Cells.Clone();
         _renderer.InvalidateState();
         OnPatternEdited?.Invoke();
+        return true;
+    }
+
+    private void EnsureStartingGrid()
+    {
+        ForgetHistoryIfReplaced();
+        if (_engine.GenerationCount > 0) return;
+
+        _engine.InitializeFromPattern(new bool[_engine.GridSize, _engine.GridSize]);
+        _renderer.InvalidateState();
+    }
+
+    private void RaiseTarget() => TargetHeight = Math.Max(TargetHeight, _engine.GenerationCount);
+
+    /// <summary>Returns true if any generations were added.</summary>
+    private bool Grow(TimeSpan budget)
+    {
+        RaiseTarget();
+        int count = _engine.GenerationCount;
+        if (count == 0 || count >= TargetHeight) return false;
+
+        _engine.ComputeGenerations(TargetHeight, budget);
         return true;
     }
 

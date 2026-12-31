@@ -18,12 +18,11 @@ public class EditingTests
 
     public EditingTests()
     {
-        _editor = new EditingController(_engine, Renderer3D.CreateWithoutGL(10_000), new GridRayCaster(), _camera)
-        {
-            CurrentTool = EditTool.Draw,
-            OnPatternEdited = () => _editCount++,
-        };
+        _editor = NewEditor(_engine, Renderer3D.CreateWithoutGL(10_000));
+        _editor.CurrentTool = EditTool.Draw;
+        _editor.OnPatternEdited = () => _editCount++;
         Assert.True(_editor.TryActivate(isPlaying: false, displayStart: 0, GridSize));
+        _editCount = 0; // opening reports a change
     }
 
     [Theory]
@@ -85,11 +84,12 @@ public class EditingTests
     public void Nothing_changes_outside_edit_mode()
     {
         _editor.Deactivate();
+        var afterClosing = (_editCount, _engine.GenerationCount);
 
         ClickCenter();
         _editor.RotatePattern();
 
-        Assert.Equal((0, 10), (_editCount, _engine.GenerationCount));
+        Assert.Equal(afterClosing, (_editCount, _engine.GenerationCount));
     }
 
     [Fact]
@@ -181,6 +181,112 @@ public class EditingTests
         _editor.Undo();
         Assert.Equal(25, _engine.GridSize);
     }
+
+    [Theory]
+    [InlineData(10, 50)]
+    [InlineData(80, 80)]
+    public void The_tower_regrows_to_its_height_after_a_stroke(int before, int expected)
+    {
+        _editor.Deactivate();
+        _engine.InitializeFromPattern(TestData.Grid("###"));
+        _engine.ComputeGenerations(before);
+        _editor.Activate();
+
+        Stroke(new Vector2Int(5, 5));
+        _editor.Update(Timeout.InfiniteTimeSpan);
+
+        Assert.Equal((expected, expected), (_editor.TargetHeight, _engine.GenerationCount));
+    }
+
+    [Fact]
+    public void Generations_added_by_play_raise_the_height()
+    {
+        _editor.Activate();
+        _editor.Update(Timeout.InfiniteTimeSpan);
+        _engine.ComputeSingleGeneration();
+
+        Stroke(new Vector2Int(5, 5)); // before the next Update has seen the new one
+        _editor.Update(Timeout.InfiniteTimeSpan);
+
+        Assert.Equal(51, _engine.GenerationCount);
+    }
+
+    [Fact]
+    public void Growth_continues_over_several_frames_and_closing_finishes_it()
+    {
+        _editor.Activate();
+        Stroke(new Vector2Int(5, 5));
+
+        _editor.Update(TimeSpan.Zero);
+        _editor.Update(TimeSpan.Zero);
+        Assert.Equal(3, _engine.GenerationCount);
+
+        _editor.Deactivate();
+        Assert.Equal(50, _engine.GenerationCount);
+    }
+
+    [Fact]
+    public void Patterns_loaded_while_the_pad_is_open_grow_too()
+    {
+        _editor.Activate();
+        _engine.InitializeFromPattern(TestData.Grid("###"));
+
+        _editor.Update(Timeout.InfiniteTimeSpan);
+
+        Assert.Equal(50, _engine.GenerationCount);
+    }
+
+    [Fact]
+    public void The_pad_opens_on_an_empty_world()
+    {
+        _editor.Deactivate();
+        _engine.Clear();
+
+        _editor.Activate();
+        Stroke(new Vector2Int(5, 5));
+
+        Assert.Single(_engine.LiveCells(0));
+    }
+
+    [Fact]
+    public void Closing_mid_stroke_keeps_the_drawing_as_one_undo_step()
+    {
+        _editor.BeginStroke(new(5, 5));
+        _editor.ContinueStroke(new(9, 5));
+
+        _editor.Deactivate();
+
+        Assert.False(_editor.IsStrokeActive);
+        Assert.Equal(5, _engine.LiveCells(0).Length);
+        _editor.Activate();
+        _editor.Undo();
+        Assert.Empty(_engine.LiveCells(0));
+    }
+
+    [Fact]
+    public void A_large_tower_is_up_to_date_on_every_frame_of_a_stroke()
+    {
+        var engine = TestData.Engine(TestData.FullGrid(200), 200, 10, "lifewithoutdeath");
+        var renderer = Renderer3D.CreateWithoutGL(1_000_000);
+        renderer.SetGridSize(200);
+        renderer.ForceSynchronousRebuilds = true; // as App sets while the pad is open
+        var editor = NewEditor(engine, renderer);
+        editor.CurrentTool = EditTool.Erase;
+        editor.Activate();
+        editor.BeginStroke(new(10, 10));
+
+        for (int frame = 1; frame <= 5; frame++)
+        {
+            editor.ContinueStroke(new(10 + frame, 10));
+            editor.Update(TimeSpan.Zero); // one more generation: 80,000 cells
+            engine.ComputeGenerations(10);
+            renderer.UpdateGenerations(engine.Generations, 0, 9);
+            Assert.Equal(10 * (200 * 200 - 1 - frame), renderer.GetVisibleCellCount());
+        }
+    }
+
+    private EditingController NewEditor(GameEngine engine, Renderer3D renderer) =>
+        new(engine, renderer, new GridRayCaster(), _camera);
 
     private void Stroke(params Vector2Int[] cells)
     {
