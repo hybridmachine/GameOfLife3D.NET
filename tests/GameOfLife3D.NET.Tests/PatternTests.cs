@@ -4,12 +4,13 @@ namespace GameOfLife3D.NET.Tests;
 
 public class PatternTests
 {
+    private const string StillLifes = "still-lifes";
     private static readonly PatternLibrary Library = new(typeof(PatternLibrary).Assembly);
 
     public static TheoryData<string> BundledIds() => [.. Library.All.Select(p => p.Id)];
 
     public static TheoryData<string> PeriodicIds() =>
-        [.. Library.All.Where(p => p.Period != null && p.Category is "oscillators" or "still-lifes").Select(p => p.Id)];
+        [.. Library.All.Where(p => p.Category is "oscillators" or StillLifes).Select(p => p.Id)];
 
     [Fact]
     public void Parses_runs_blank_rows_and_metadata()
@@ -66,6 +67,17 @@ public class PatternTests
         Assert.Equal([3, 6], header.Rule!.Birth);
     }
 
+    // The library skips files it can't read, which would also silently drop
+    // them from the tests below.
+    [Fact]
+    public void Every_bundled_file_is_in_the_library()
+    {
+        var files = typeof(PatternLibrary).Assembly.GetManifestResourceNames().Where(n => n.EndsWith(".rle"));
+
+        Assert.NotEmpty(files);
+        Assert.Equal(files.Order(), Library.All.Select(p => p.ResourcePath).Order());
+    }
+
     [Theory]
     [MemberData(nameof(BundledIds))]
     public void Bundled_patterns_match_their_headers(string id)
@@ -82,11 +94,14 @@ public class PatternTests
     [MemberData(nameof(PeriodicIds))]
     public void Bundled_patterns_repeat_with_their_stated_period(string id)
     {
-        int period = Library.Get(id)!.Period!.Value;
-        // Some patterns need time to settle (pentadecathlon starts as a row).
-        const int settled = 60;
+        var metadata = Library.Get(id)!;
+        int period = metadata.Period!.Value;
+        // Some oscillators need time to settle (pentadecathlon starts as a row),
+        // but a still life must hold from the start.
+        int settled = metadata.Category == StillLifes ? 0 : 60;
         var engine = TestData.Engine(Library.GetPattern(id)!, 50, settled + period + 1);
 
+        Assert.NotEmpty(engine.LiveCells(settled));
         Assert.Equal(engine.LiveCells(settled), engine.LiveCells(settled + period));
         for (int shorter = 1; shorter < period; shorter++)
             Assert.NotEqual(engine.LiveCells(settled), engine.LiveCells(settled + shorter));

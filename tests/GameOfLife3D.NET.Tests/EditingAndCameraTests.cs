@@ -62,8 +62,10 @@ public class EditingTests
         var original = _engine.LiveCells(0);
 
         _editor.RotatePattern();
-        var turned = _engine.LiveCells(0);
-        Assert.Equal((2, 3), (turned.Select(c => c.X).Distinct().Count(), turned.Select(c => c.Y).Distinct().Count()));
+        // Exact positions, because a mirror image would have the same shape.
+        Assert.Equal(
+            original.Select(c => new Vector2Int(GridSize - 1 - c.Y, c.X)).ToHashSet(),
+            _engine.LiveCells(0).ToHashSet());
 
         for (int i = 0; i < 3; i++) _editor.RotatePattern();
         Assert.Equal(original, _engine.LiveCells(0));

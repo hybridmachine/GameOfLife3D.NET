@@ -46,6 +46,10 @@ public class RendererRebuildTests
         var engine = FullEngine(50);
         var renderer = Renderer(maxInstances: 2_000_000);
 
+        // The first frame must only hand the work off, not block on it.
+        renderer.UpdateGenerations(engine.Generations, 0, 49);
+        Assert.Equal(0, renderer.GetVisibleCellCount());
+
         RunFramesUntilShown(renderer, engine, 0, 49);
     }
 
