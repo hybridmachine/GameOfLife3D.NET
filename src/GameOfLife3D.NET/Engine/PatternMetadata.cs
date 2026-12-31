@@ -9,4 +9,5 @@ public sealed record PatternMetadata(
     int? Period,
     string? Author,
     string? Description,
-    string ResourcePath);
+    string ResourcePath,
+    Rule? Rule);

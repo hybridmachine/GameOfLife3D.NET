@@ -31,7 +31,7 @@ public sealed class ImGuiUI
     private string? _selectedPatternId;
 
     // UI state
-    private int _selectedGridSizeIdx = 2; // 50
+    private int _selectedGridSizeIdx = 1; // 50
     private int _selectedRuleIdx;
     private string _customBirth = "3";
     private string _customSurvival = "23";
@@ -91,6 +91,7 @@ public sealed class ImGuiUI
     // Population stats
     private float[] _populationData = [];
     private int _lastPopulationGenCount;
+    private Generation? _lastPopulationGen0;
 
     // Display state
     private int _displayStart;
@@ -551,7 +552,8 @@ public sealed class ImGuiUI
                 try
                 {
                     string content = File.ReadAllText(path);
-                    var pattern = PatternLoader.ParseRLE(content);
+                    var (pattern, header) = PatternLoader.ParseRLEWithHeader(content);
+                    ApplyPatternRule(header.Rule);
                     _engine.InitializeFromPattern(pattern);
                     _renderer.InvalidateState();
                     SyncDisplayRange();
@@ -577,6 +579,7 @@ public sealed class ImGuiUI
                     {
                         _engine.ImportState(session.GameState);
                         _renderer.SetGridSize(session.GameState.GridSize);
+                        SyncSimulationMenu();
 
                         if (session.Camera != null)
                             _camera.SetState(SessionManager.ToCameraState(session.Camera));
@@ -684,12 +687,12 @@ public sealed class ImGuiUI
 
         if (isActive)
         {
-            if (ImGui.MenuItem("Exit Edit Mode", "E"))
+            if (ImGui.MenuItem("Exit Edit Mode", "B"))
                 _editController.Deactivate();
         }
         else
         {
-            if (ImGui.MenuItem("Enter Edit Mode", "E", false, canEdit))
+            if (ImGui.MenuItem("Enter Edit Mode", "B", false, canEdit))
                 _editController.TryActivate(_isPlaying, _displayStart, _engine.GridSize);
         }
 
@@ -1133,7 +1136,9 @@ public sealed class ImGuiUI
             return;
         }
 
-        if (_engine.GenerationCount != _lastPopulationGenCount)
+        // Every new pattern, edit or rule change replaces generation 0's object.
+        var gen0 = _engine.GetGeneration(0);
+        if (_engine.GenerationCount != _lastPopulationGenCount || gen0 != _lastPopulationGen0)
         {
             _populationData = new float[_engine.GenerationCount];
             for (int i = 0; i < _engine.GenerationCount; i++)
@@ -1142,6 +1147,7 @@ public sealed class ImGuiUI
                 _populationData[i] = gen?.LiveCells.Count ?? 0;
             }
             _lastPopulationGenCount = _engine.GenerationCount;
+            _lastPopulationGen0 = gen0;
         }
 
         if (_populationData.Length > 0)
@@ -1985,8 +1991,9 @@ public sealed class ImGuiUI
         UIHelpers.LabelValue("  T", "Toggle Timeline");
         UIHelpers.LabelValue("  F12", "Screenshot");
         UIHelpers.LabelValue("  Ctrl+R", "Record Video");
-        UIHelpers.LabelValue("  E", "Toggle Edit");
+        UIHelpers.LabelValue("  B", "Toggle Edit");
         UIHelpers.LabelValue("  [/]", "Brush Size");
+        UIHelpers.LabelValue("  R", "Rotate Pattern (editing)");
         UIHelpers.LabelValue("  Esc", "Exit Edit/Cinematic");
 
         ImGui.End();
@@ -2025,11 +2032,32 @@ public sealed class ImGuiUI
     // Helpers
     // ────────────────────────────────────────────────────────────────────────
 
+    private void ApplyPatternRule(Rule? rule)
+    {
+        if (rule == null) return;
+        _engine.SetRule(rule.Birth, rule.Survival);
+        SyncSimulationMenu();
+    }
+
+    /// <summary>Makes the Simulation menu's check marks match the engine.</summary>
+    private void SyncSimulationMenu()
+    {
+        _selectedGridSizeIdx = Array.IndexOf(GridSizeValues, _engine.GridSize);
+        _selectedRuleIdx = Array.IndexOf(RuleKeys, _engine.RuleName);
+        _toroidal = _engine.IsToroidal;
+        if (_engine.RuleName == "custom")
+        {
+            _customBirth = string.Concat(_engine.BirthRule);
+            _customSurvival = string.Concat(_engine.SurvivalRule);
+        }
+    }
+
     private void LoadPattern(string id)
     {
         var pattern = _patternLibrary.GetPattern(id);
         if (pattern == null) return;
 
+        ApplyPatternRule(_patternLibrary.Get(id)?.Rule);
         _engine.InitializeFromPattern(pattern);
         _renderer.InvalidateState();
         SyncDisplayRange();

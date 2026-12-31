@@ -30,7 +30,12 @@ public sealed class FallingCellsPhysics
     private static readonly float MinDist = CellRadius * 2f;
     private static readonly float MinDistSq = MinDist * MinDist;
     private static readonly float RestY = FloorY + CellRadius;
-    private static readonly float HashCellSize = MinDist;
+
+    // Pairs are gathered once per substep and reused by every solver iteration.
+    // The margin keeps pairs that only touch after an earlier iteration's push.
+    private const float ContactMargin = 0.1f;
+    private static readonly float ContactDist = MinDist + ContactMargin;
+    private static readonly float ContactDistSq = ContactDist * ContactDist;
 
     // ── Simulation state ───────────────────────────────────────────────
 
@@ -42,9 +47,19 @@ public sealed class FallingCellsPhysics
     private int _activeCount;
     private float _accumulator;
 
-    // Reusable spatial hash — cleared & repopulated every solver iteration.
-    private readonly Dictionary<long, List<int>> _hash = new();
-    private readonly Stack<List<int>> _listPool = new();
+    // Uniform collision grid over the live cells' bounding box, rebuilt every
+    // substep with a counting sort. Bucket b holds the particles
+    // _bucketItems[_bucketStart[b] .. _bucketStart[b + 1]], in ascending order.
+    // Z is the innermost axis, so the three buckets along Z are one range.
+    private const int MaxGridCells = 1 << 22;
+    private int[] _bucketStart = [];
+    private int[] _bucketItems = [];
+    private int[] _bucketOf = [];
+    private Vector3[] _bucketPositions = []; // parallel to _bucketItems
+    private (int I, int J)[] _pairs = [];
+    private int _pairCount;
+    private int _originX, _originY, _originZ;
+    private int _sizeX, _sizeY, _sizeZ;
 
     public int Count => _count;
     public int ActiveCount => _activeCount;
@@ -61,6 +76,9 @@ public sealed class FallingCellsPhysics
             _velocities = new Vector3[cap];
             _generationT = new float[cap];
             _alive = new bool[cap];
+            _bucketItems = new int[cap];
+            _bucketOf = new int[cap];
+            _bucketPositions = new Vector3[cap];
         }
 
         _count = count;
@@ -94,12 +112,17 @@ public sealed class FallingCellsPhysics
             _accumulator -= FixedDt;
             substeps++;
         }
+
+        // When frames are too slow to keep up, drop the backlog rather than
+        // carrying it over, which would pin every later frame at MaxSubsteps.
+        _accumulator = Math.Min(_accumulator, FixedDt);
     }
 
     private void StepFixed(float dt)
     {
         Integrate(dt);
         ResolveFloor();
+        FindContactPairs();
         for (int i = 0; i < SolverIterations; i++)
             ResolveCollisions();
     }
@@ -131,28 +154,40 @@ public sealed class FallingCellsPhysics
 
     private void ResolveCollisions()
     {
-        BuildSpatialHash();
+        for (int p = 0; p < _pairCount; p++)
+            ResolvePair(_pairs[p].I, _pairs[p].J);
+    }
+
+    private void FindContactPairs()
+    {
+        _pairCount = 0;
+        if (_activeCount == 0) return;
+        BuildCollisionGrid();
 
         for (int i = 0; i < _count; i++)
         {
             if (!_alive[i]) continue;
-            ref var pi = ref _positions[i];
-            int cx = (int)MathF.Floor(pi.X / HashCellSize);
-            int cy = (int)MathF.Floor(pi.Y / HashCellSize);
-            int cz = (int)MathF.Floor(pi.Z / HashCellSize);
+            var pi = _positions[i];
+            var (cx, cy, cz) = GridCoords(pi);
 
-            for (int dx = -1; dx <= 1; dx++)
-            for (int dy = -1; dy <= 1; dy++)
-            for (int dz = -1; dz <= 1; dz++)
+            int minX = Math.Max(cx - 1, 0), maxX = Math.Min(cx + 1, _sizeX - 1);
+            int minY = Math.Max(cy - 1, 0), maxY = Math.Min(cy + 1, _sizeY - 1);
+            int minZ = Math.Max(cz - 1, 0), maxZ = Math.Min(cz + 1, _sizeZ - 1);
+
+            for (int x = minX; x <= maxX; x++)
+            for (int y = minY; y <= maxY; y++)
             {
-                if (!_hash.TryGetValue(HashKey(cx + dx, cy + dy, cz + dz), out var bucket))
-                    continue;
-
-                for (int b = 0; b < bucket.Count; b++)
+                int row = (x * _sizeY + y) * _sizeZ;
+                int end = _bucketStart[row + maxZ + 1];
+                for (int b = _bucketStart[row + minZ]; b < end; b++)
                 {
-                    int j = bucket[b];
-                    if (j <= i) continue;
-                    ResolvePair(i, j);
+                    int j = _bucketItems[b];
+                    if (j <= i || Vector3.DistanceSquared(pi, _bucketPositions[b]) >= ContactDistSq)
+                        continue;
+
+                    if (_pairCount == _pairs.Length)
+                        Array.Resize(ref _pairs, Math.Max(1024, _pairs.Length * 2));
+                    _pairs[_pairCount++] = (i, j);
                 }
             }
         }
@@ -210,42 +245,70 @@ public sealed class FallingCellsPhysics
         vj.X -= frictionImpulse * tx; vj.Y -= frictionImpulse * ty; vj.Z -= frictionImpulse * tz;
     }
 
-    private void BuildSpatialHash()
+    private void BuildCollisionGrid()
     {
-        foreach (var list in _hash.Values)
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        for (int i = 0; i < _count; i++)
         {
-            list.Clear();
-            _listPool.Push(list);
+            if (!_alive[i]) continue;
+            min = Vector3.Min(min, _positions[i]);
+            max = Vector3.Max(max, _positions[i]);
         }
-        _hash.Clear();
+
+        _originX = (int)MathF.Floor(min.X / ContactDist);
+        _originY = (int)MathF.Floor(min.Y / ContactDist);
+        _originZ = (int)MathF.Floor(min.Z / ContactDist);
+        _sizeX = (int)MathF.Floor(max.X / ContactDist) - _originX + 1;
+        _sizeY = (int)MathF.Floor(max.Y / ContactDist) - _originY + 1;
+        _sizeZ = (int)MathF.Floor(max.Z / ContactDist) - _originZ + 1;
+
+        // Bound the grid's memory. GridCoords clamps, so particles beyond a
+        // shortened axis share its last bucket: slower there, never wrong.
+        while ((long)_sizeX * _sizeY * _sizeZ > MaxGridCells)
+        {
+            if (_sizeY >= _sizeX && _sizeY >= _sizeZ) _sizeY = (_sizeY + 1) / 2;
+            else if (_sizeX >= _sizeZ) _sizeX = (_sizeX + 1) / 2;
+            else _sizeZ = (_sizeZ + 1) / 2;
+        }
+
+        int buckets = _sizeX * _sizeY * _sizeZ;
+        if (_bucketStart.Length < buckets + 1)
+            _bucketStart = new int[buckets + 1];
+        Array.Clear(_bucketStart, 0, buckets + 1);
 
         for (int i = 0; i < _count; i++)
         {
             if (!_alive[i]) continue;
-            ref var p = ref _positions[i];
-            int cx = (int)MathF.Floor(p.X / HashCellSize);
-            int cy = (int)MathF.Floor(p.Y / HashCellSize);
-            int cz = (int)MathF.Floor(p.Z / HashCellSize);
-            long key = HashKey(cx, cy, cz);
+            var (x, y, z) = GridCoords(_positions[i]);
+            int bucket = (x * _sizeY + y) * _sizeZ + z;
+            _bucketOf[i] = bucket;
+            _bucketStart[bucket]++;
+        }
 
-            if (!_hash.TryGetValue(key, out var list))
-            {
-                list = _listPool.Count > 0 ? _listPool.Pop() : new List<int>();
-                _hash[key] = list;
-            }
-            list.Add(i);
+        // Turn counts into end offsets, then fill backwards so that each
+        // bucket's start offset is left behind and items stay ascending.
+        int total = 0;
+        for (int b = 0; b < buckets; b++)
+        {
+            total += _bucketStart[b];
+            _bucketStart[b] = total;
+        }
+        _bucketStart[buckets] = total;
+
+        for (int i = _count - 1; i >= 0; i--)
+        {
+            if (!_alive[i]) continue;
+            int slot = --_bucketStart[_bucketOf[i]];
+            _bucketItems[slot] = i;
+            _bucketPositions[slot] = _positions[i];
         }
     }
 
-    /// <summary>
-    /// Packs three grid coordinates (each in roughly [-1024, 1024]) into a
-    /// single 63-bit key so the spatial hash can use a primitive long instead
-    /// of a tuple.
-    /// </summary>
-    private static long HashKey(int x, int y, int z)
-    {
-        return ((long)(x + 1024) << 42) | ((long)(y + 1024) << 21) | (long)(z + 1024);
-    }
+    private (int X, int Y, int Z) GridCoords(Vector3 p) => (
+        Math.Clamp((int)MathF.Floor(p.X / ContactDist) - _originX, 0, _sizeX - 1),
+        Math.Clamp((int)MathF.Floor(p.Y / ContactDist) - _originY, 0, _sizeY - 1),
+        Math.Clamp((int)MathF.Floor(p.Z / ContactDist) - _originZ, 0, _sizeZ - 1));
 
     /// <summary>
     /// Writes current positions (with the original generation index for colour)
@@ -273,6 +336,5 @@ public sealed class FallingCellsPhysics
         _count = 0;
         _activeCount = 0;
         _accumulator = 0f;
-        _hash.Clear();
     }
 }

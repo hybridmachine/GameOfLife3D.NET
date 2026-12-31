@@ -50,6 +50,9 @@ public sealed class Renderer3D : IDisposable
     // Minimum clamped roughness for GGX to avoid specular singularities at r=0.
     private const float MinRoughness = 0.02f;
     private Task<RebuildJobResult>? _rebuildJob;
+    // What the in-flight job was launched for; meaningful only while
+    // _rebuildJob is non-null.
+    private (int Version, int DisplayStart, int GenerationCount) _rebuildRequest;
     private InstanceData[]? _stagingBuffer;
     // Bumped by InvalidateState so an in-flight job computed from content
     // that has since changed (edits, session loads) is discarded on arrival.
@@ -327,14 +330,7 @@ public sealed class Renderer3D : IDisposable
         int lastEffectiveEnd = Math.Min(_lastDisplayEnd, _lastGenerationCount - 1);
         int newEffectiveEnd = Math.Min(displayEnd, generations.Count - 1);
 
-        // Incremental paths are valid only when the window start is unchanged,
-        // previous state exists, the engine's generation list only grew
-        // (generations are append-only; edits/clears shrink the count or go
-        // through InvalidateState), and the buffer never hit capacity.
-        bool incremental = displayStart == _lastDisplayStart
-                        && _lastDisplayStart >= 0
-                        && generations.Count >= _lastGenerationCount
-                        && !_bufferCapped;
+        bool incremental = CanUpdateIncrementally(generations, displayStart);
 
         if (incremental && newEffectiveEnd >= lastEffectiveEnd)
         {
@@ -348,10 +344,18 @@ public sealed class Renderer3D : IDisposable
         {
             if (_rebuildJob != null)
             {
-                // A background job is already computing a buffer, but it's
-                // chasing a request that's now stale (the display range moved
-                // again, or the generation count changed outside the
-                // incremental window). Bump the version so its result is
+                // Let a job that is still useful finish. Superseding it here
+                // would restart it every frame, so a rebuild longer than one
+                // frame would never land. If the end of the range moved in the
+                // meantime, the follow-up update after it lands catches up.
+                if (!ForceSynchronousRebuilds &&
+                    _rebuildRequest.Version == _rebuildVersion &&
+                    _rebuildRequest.DisplayStart == displayStart &&
+                    _rebuildRequest.GenerationCount <= generations.Count)
+                    return;
+
+                // Otherwise the job is chasing a request that's now stale (the
+                // content or the window start changed). Bump the version so its result is
                 // discarded if/when it lands, and let a fresh request
                 // supersede it rather than stalling until the old job
                 // finishes. The old task keeps running harmlessly in the
@@ -386,6 +390,19 @@ public sealed class Renderer3D : IDisposable
         _lastGenerationCount = generations.Count;
     }
 
+    /// <summary>
+    /// True when the live buffer can reach the requested range by appending or
+    /// truncating: the window start is unchanged, previous state exists, the
+    /// engine's generation list only grew (generations are append-only;
+    /// edits/clears shrink the count or go through InvalidateState), and the
+    /// buffer never hit capacity.
+    /// </summary>
+    private bool CanUpdateIncrementally(IReadOnlyList<Generation> generations, int displayStart) =>
+        displayStart == _lastDisplayStart
+        && _lastDisplayStart >= 0
+        && generations.Count >= _lastGenerationCount
+        && !_bufferCapped;
+
     private void TryApplyCompletedRebuildJob(IReadOnlyList<Generation> generations, int displayStart)
     {
         if (_rebuildJob is not { IsCompleted: true } job) return;
@@ -401,15 +418,14 @@ public sealed class Renderer3D : IDisposable
         // Discard stale results: content invalidated since launch (version
         // bumped by InvalidateState or by a superseding request), window
         // start moved, the engine's generation list shrank (reset/edit), or
-        // an incremental append/truncate already advanced the live buffer
-        // past what this job represents while it was computing — applying it
-        // now would visibly regress the display. The normal state-changed
-        // path will pick up from wherever the live buffer currently is.
+        // the live buffer became usable again while the job was computing
+        // (e.g. the window start moved away and back) — applying the result
+        // now could visibly regress the display, and the normal state-changed
+        // path can pick up from the live buffer instead.
         if (result.Version != _rebuildVersion ||
             result.DisplayStart != displayStart ||
             generations.Count < result.GenerationCount ||
-            _lastGenerationCount >= result.GenerationCount ||
-            _lastDisplayEnd >= result.DisplayEnd)
+            CanUpdateIncrementally(generations, displayStart))
         {
             // The write itself already completed successfully; reclaim the
             // buffer for the next job instead of letting it go to waste.
@@ -462,6 +478,7 @@ public sealed class Renderer3D : IDisposable
         int maxInstances = _instancedRenderer!.MaxInstances;
         float halfSize = _gridSize / 2f;
 
+        _rebuildRequest = (version, displayStart, genCount);
         _rebuildJob = Task.Run(() =>
         {
             long start = System.Diagnostics.Stopwatch.GetTimestamp();

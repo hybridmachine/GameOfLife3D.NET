@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace GameOfLife3D.NET.Engine;
 
 public sealed class GameEngine
@@ -35,10 +37,19 @@ public sealed class GameEngine
     public int[] BirthRule => [.. _birthRule.Order()];
     public int[] SurvivalRule => [.. _survivalRule.Order()];
 
+    /// <summary>
+    /// Resizes the grid, re-centering the current starting pattern (cropped if
+    /// the grid shrank) and recomputing as many generations as before. With no
+    /// pattern loaded the result is a blank, editable generation 0.
+    /// </summary>
     public void SetGridSize(int size)
     {
+        var gen0 = _generations.Count > 0 ? _generations[0].Cells : new bool[size, size];
+        int count = _generations.Count;
+
         _gridSize = size;
-        _generations.Clear();
+        InitializeFromPattern(gen0);
+        ComputeGenerations(count);
     }
 
     public void SetRule(string ruleKey)
@@ -56,6 +67,23 @@ public sealed class GameEngine
         _birthRule = new HashSet<int>(birth);
         _survivalRule = new HashSet<int>(survival);
         _currentRuleName = "custom";
+    }
+
+    /// <summary>
+    /// Sets a rule from its birth/survival counts, using the matching preset
+    /// when there is one so the UI shows its name instead of "Custom".
+    /// </summary>
+    public void SetRule(int[] birth, int[] survival)
+    {
+        foreach (var (key, preset) in RulePresets.All)
+        {
+            if (preset.Birth.ToHashSet().SetEquals(birth) && preset.Survival.ToHashSet().SetEquals(survival))
+            {
+                SetRule(key);
+                return;
+            }
+        }
+        SetCustomRule(birth, survival);
     }
 
     public void SetToroidal(bool enabled) => _toroidal = enabled;
@@ -129,27 +157,23 @@ public sealed class GameEngine
         return null;
     }
 
-    public void SetCellInGen0(int x, int y, bool alive)
+    /// <summary>
+    /// Applies a batch of cell edits to generation 0 and drops every computed
+    /// generation after it. Out-of-range cells are ignored.
+    /// </summary>
+    public void SetCellsInGen0(IEnumerable<(int X, int Y, bool Alive)> edits)
     {
         if (_generations.Count == 0) return;
 
-        var gen0 = _generations[0];
-        if (x < 0 || x >= _gridSize || y < 0 || y >= _gridSize) return;
+        var cells = _generations[0].Cells;
+        foreach (var (x, y, alive) in edits)
+        {
+            if (x >= 0 && x < _gridSize && y >= 0 && y < _gridSize)
+                cells[x, y] = alive;
+        }
 
-        gen0.Cells[x, y] = alive;
-
-        // Clear computed generations (keep only gen 0)
-        if (_generations.Count > 1)
-            _generations.RemoveRange(1, _generations.Count - 1);
-
-        // Rebuild live cells list for gen 0
-        var liveCells = new List<Vector2Int>();
-        for (int gx = 0; gx < _gridSize; gx++)
-            for (int gy = 0; gy < _gridSize; gy++)
-                if (gen0.Cells[gx, gy])
-                    liveCells.Add(new Vector2Int(gx, gy));
-
-        _generations[0] = new Generation(0, gen0.Cells, liveCells);
+        _generations.Clear();
+        AddGeneration(cells);
     }
 
     public void Clear() => _generations.Clear();
@@ -187,7 +211,8 @@ public sealed class GameEngine
 
     private void AddGeneration(bool[,] grid)
     {
-        var liveCells = new List<Vector2Int>();
+        // Populations change slowly, so the previous count is a good capacity guess.
+        var liveCells = new List<Vector2Int>(_generations.Count > 0 ? _generations[^1].LiveCells.Count : 0);
         for (int x = 0; x < _gridSize; x++)
             for (int y = 0; y < _gridSize; y++)
                 if (grid[x, y])
@@ -198,46 +223,48 @@ public sealed class GameEngine
 
     private bool[,] ComputeNextGeneration(bool[,] current)
     {
-        var next = new bool[_gridSize, _gridSize];
-        for (int x = 0; x < _gridSize; x++)
+        int n = _gridSize;
+        var next = new bool[n, n];
+        if (n == 0) return next;
+
+        // Rule lookup indexed by [neighbors + 9 * alive].
+        Span<bool> rule = stackalloc bool[18];
+        for (int count = 0; count <= 8; count++)
         {
-            for (int y = 0; y < _gridSize; y++)
+            rule[count] = _birthRule.Contains(count);
+            rule[count + 9] = _survivalRule.Contains(count);
+        }
+
+        // Bools are single 0/1 bytes, so rows can be summed directly.
+        var src = MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(current), n * n);
+        var dst = MemoryMarshal.Cast<byte, bool>(
+            MemoryMarshal.CreateSpan(ref MemoryMarshal.GetArrayDataReference(next), n * n));
+        ReadOnlySpan<byte> deadRow = new byte[n];
+
+        // columnSums[y + 1] is the live count of the three vertically adjacent
+        // cells at y; the two end slots hold the wrapped (or empty) neighbors.
+        Span<byte> columnSums = new byte[n + 2];
+
+        for (int x = 0; x < n; x++)
+        {
+            var row = src.Slice(x * n, n);
+            var above = x > 0 ? src.Slice((x - 1) * n, n) : _toroidal ? src.Slice((n - 1) * n, n) : deadRow;
+            var below = x < n - 1 ? src.Slice((x + 1) * n, n) : _toroidal ? src[..n] : deadRow;
+
+            for (int y = 0; y < n; y++)
+                columnSums[y + 1] = (byte)(above[y] + row[y] + below[y]);
+            columnSums[0] = _toroidal ? columnSums[n] : (byte)0;
+            columnSums[n + 1] = _toroidal ? columnSums[1] : (byte)0;
+
+            var outRow = dst.Slice(x * n, n);
+            for (int y = 0; y < n; y++)
             {
-                int neighbors = CountLiveNeighbors(current, x, y);
-                next[x, y] = current[x, y]
-                    ? _survivalRule.Contains(neighbors)
-                    : _birthRule.Contains(neighbors);
+                int alive = row[y];
+                int neighbors = columnSums[y] + columnSums[y + 1] + columnSums[y + 2] - alive;
+                outRow[y] = rule[neighbors + 9 * alive];
             }
         }
         return next;
-    }
-
-    private int CountLiveNeighbors(bool[,] grid, int x, int y)
-    {
-        int count = 0;
-        for (int dx = -1; dx <= 1; dx++)
-        {
-            for (int dy = -1; dy <= 1; dy++)
-            {
-                if (dx == 0 && dy == 0) continue;
-
-                int nx = x + dx;
-                int ny = y + dy;
-
-                if (_toroidal)
-                {
-                    nx = (nx + _gridSize) % _gridSize;
-                    ny = (ny + _gridSize) % _gridSize;
-                    if (grid[nx, ny]) count++;
-                }
-                else
-                {
-                    if (nx >= 0 && nx < _gridSize && ny >= 0 && ny < _gridSize && grid[nx, ny])
-                        count++;
-                }
-            }
-        }
-        return count;
     }
 
     private static bool[]? SerializeGrid(bool[,] grid)

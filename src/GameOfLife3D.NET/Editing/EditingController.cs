@@ -24,7 +24,6 @@ public sealed class EditingController
     public bool IsActive { get; private set; }
     public int BrushSize { get; set; } = 1;
     public EditTool CurrentTool { get; set; } = EditTool.Toggle;
-    public int PatternRotation { get; private set; } // 0, 90, 180, 270
 
     public EditingController(GameEngine engine, Renderer3D renderer, GridRayCaster rayCaster, CameraController camera)
     {
@@ -73,9 +72,23 @@ public sealed class EditingController
             _camera.StartAutoOrbit();
     }
 
+    /// <summary>Rotates generation 0 by 90° around the grid center.</summary>
     public void RotatePattern()
     {
-        PatternRotation = (PatternRotation + 90) % 360;
+        if (!IsActive) return;
+
+        var gen0 = _engine.GetGeneration(0);
+        if (gen0 == null) return;
+
+        int size = _engine.GridSize;
+        var source = (bool[,])gen0.Cells.Clone();
+        var edits = new List<(int X, int Y, bool Alive)>(size * size);
+        for (int x = 0; x < size; x++)
+            for (int y = 0; y < size; y++)
+                edits.Add((x, y, source[y, size - 1 - x]));
+
+        _engine.SetCellsInGen0(edits);
+        _renderer.InvalidateState();
     }
 
     public void HandleClick(float screenX, float screenY, Matrix4x4 view, Matrix4x4 proj, int viewportW, int viewportH, int gridSize)
@@ -102,33 +115,37 @@ public sealed class EditingController
         UpdatePreview(cell.Value, gridSize);
     }
 
+    /// <summary>
+    /// In-bounds cells of the BrushSize × BrushSize square under the cursor.
+    /// Even sizes have no middle cell, so they extend one further in +X/+Z.
+    /// </summary>
+    private IEnumerable<Vector2Int> BrushCells(Vector2Int center, int gridSize)
+    {
+        int startX = center.X - (BrushSize - 1) / 2;
+        int startZ = center.Y - (BrushSize - 1) / 2;
+        for (int gx = Math.Max(startX, 0); gx < Math.Min(startX + BrushSize, gridSize); gx++)
+            for (int gz = Math.Max(startZ, 0); gz < Math.Min(startZ + BrushSize, gridSize); gz++)
+                yield return new Vector2Int(gx, gz);
+    }
+
     private void ApplyBrush(Vector2Int center, int gridSize)
     {
         var gen0 = _engine.GetGeneration(0);
         if (gen0 == null) return;
 
-        int halfBrush = BrushSize / 2;
-        for (int dx = -halfBrush; dx <= halfBrush; dx++)
+        var edits = new List<(int X, int Y, bool Alive)>(BrushSize * BrushSize);
+        foreach (var (gx, gz) in BrushCells(center, gridSize))
         {
-            for (int dz = -halfBrush; dz <= halfBrush; dz++)
+            bool newState = CurrentTool switch
             {
-                int gx = center.X + dx;
-                int gz = center.Y + dz;
-                if (gx < 0 || gx >= gridSize || gz < 0 || gz >= gridSize)
-                    continue;
-
-                bool newState = CurrentTool switch
-                {
-                    EditTool.Toggle => !gen0.Cells[gx, gz],
-                    EditTool.Draw => true,
-                    EditTool.Erase => false,
-                    _ => !gen0.Cells[gx, gz],
-                };
-
-                _engine.SetCellInGen0(gx, gz, newState);
-            }
+                EditTool.Draw => true,
+                EditTool.Erase => false,
+                _ => !gen0.Cells[gx, gz],
+            };
+            edits.Add((gx, gz, newState));
         }
 
+        _engine.SetCellsInGen0(edits);
         _renderer.InvalidateState();
     }
 
@@ -136,23 +153,14 @@ public sealed class EditingController
     {
         var previewList = new List<InstanceData>();
         float halfSize = gridSize / 2f;
-        int halfBrush = BrushSize / 2;
 
-        for (int dx = -halfBrush; dx <= halfBrush; dx++)
+        foreach (var (gx, gz) in BrushCells(center, gridSize))
         {
-            for (int dz = -halfBrush; dz <= halfBrush; dz++)
+            previewList.Add(new InstanceData
             {
-                int gx = center.X + dx;
-                int gz = center.Y + dz;
-                if (gx < 0 || gx >= gridSize || gz < 0 || gz >= gridSize)
-                    continue;
-
-                previewList.Add(new InstanceData
-                {
-                    Position = new Vector3(gx - halfSize, 0, gz - halfSize),
-                    GenerationT = -1.0f, // Marker for preview
-                });
-            }
+                Position = new Vector3(gx - halfSize, 0, gz - halfSize),
+                GenerationT = -1.0f, // Marker for preview
+            });
         }
 
         if (previewList.Count > 0)
