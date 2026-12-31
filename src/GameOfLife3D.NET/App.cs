@@ -187,7 +187,7 @@ public sealed class App : IDisposable
         SyncFontSizeState();
 
         // Initialize cinematic controller
-        _cinematic = new CinematicController(_engine, _camera, _ui, _renderer, _patternLoader, _patternLibrary);
+        _cinematic = new CinematicController(_engine, _camera, _ui, _renderer, _patternLoader, _patternLibrary, _editController);
 
         // Initialize video recording
         _recording = new RecordingController();
@@ -547,10 +547,6 @@ public sealed class App : IDisposable
         }
         else
         {
-            // Close the drawing pad if open
-            if (_editController is { IsActive: true })
-                _editController.Deactivate();
-
             _ui!.IsCinematicModeActive = true;
             _ui.StartCinematicHint(currentTime);
             _cinematic.Start(currentTime);

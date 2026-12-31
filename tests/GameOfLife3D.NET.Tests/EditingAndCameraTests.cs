@@ -305,6 +305,121 @@ public class EditingTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_show_gives_the_drawing_back(bool padOpen)
+    {
+        _engine.SetRule("highlife");
+        _engine.InitializeFromPattern(TestData.RandomGrid(GridSize));
+        _engine.ComputeGenerations(60);
+        _editor.BeginStroke(new(5, 5));
+        _editor.ContinueStroke(new(9, 5));
+        if (!padOpen) _editor.Deactivate();
+
+        _editor.SetDrawingAside();
+        Assert.False(_editor.IsActive);
+        var drawing = Tower();
+        PlayShow();
+        _engine.SetRule("highlife");
+
+        Assert.True(_editor.RestoreDrawing());
+        Assert.False(_editor.IsActive);
+        Assert.Equal(60, _engine.GenerationCount);
+        Assert.Equal(drawing, Tower());
+    }
+
+    [Fact]
+    public void Undo_still_works_on_a_drawing_a_show_gave_back()
+    {
+        Stroke(new Vector2Int(5, 5));
+        Stroke(new Vector2Int(7, 7));
+
+        _editor.SetDrawingAside();
+        PlayShow();
+        Assert.False(_editor.CanUndo); // the show's pattern isn't the user's
+        _editor.RestoreDrawing();
+        _editor.Activate();
+
+        _editor.Undo();
+        Assert.Equal([new(5, 5)], _engine.LiveCells(0));
+        _editor.Undo();
+        Assert.Empty(_engine.LiveCells(0));
+        Assert.False(_editor.CanUndo);
+    }
+
+    [Fact]
+    public void A_show_gives_a_cleared_drawing_back_blank()
+    {
+        Stroke(new Vector2Int(5, 5));
+        _editor.Clear();
+
+        _editor.SetDrawingAside();
+        PlayShow();
+
+        Assert.True(_editor.RestoreDrawing());
+        Assert.Empty(_engine.LiveCells(0));
+        _editor.Activate();
+        _editor.Undo();
+        Assert.Single(_engine.LiveCells(0));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_show_keeps_its_last_pattern_if_there_was_no_drawing(bool replaced)
+    {
+        if (replaced)
+        {
+            Stroke(new Vector2Int(5, 5));
+            _engine.InitializeFromPattern(TestData.Grid("##", "##"));
+        }
+
+        _editor.SetDrawingAside();
+        PlayShow();
+        var shown = Tower();
+
+        Assert.False(_editor.RestoreDrawing());
+        Assert.Equal(shown, Tower());
+    }
+
+    [Fact]
+    public void Each_show_gives_back_only_the_drawing_it_interrupted()
+    {
+        Stroke(new Vector2Int(5, 5));
+        _editor.SetDrawingAside();
+        PlayShow();
+        _editor.RestoreDrawing();
+
+        // Drawn on since the first show.
+        _editor.Activate();
+        Stroke(new Vector2Int(7, 7));
+        _editor.SetDrawingAside();
+        PlayShow();
+        Assert.True(_editor.RestoreDrawing());
+        Assert.Equal([new(5, 5), new(7, 7)], _engine.LiveCells(0));
+
+        // Replaced since the second.
+        _engine.InitializeFromPattern(TestData.Grid("##", "##"));
+        _editor.SetDrawingAside();
+        PlayShow();
+        var shown = Tower();
+        Assert.False(_editor.RestoreDrawing());
+        Assert.Equal(shown, Tower());
+    }
+
+    /// <summary>Replaces the pattern and rule as cinematic mode does.</summary>
+    private void PlayShow()
+    {
+        _engine.SetRule("conway");
+        _engine.InitializeFromPattern(TestData.Grid("###"));
+        _engine.ComputeGenerations(50);
+        _ = _editor.CanUndo; // the menu may ask at any time
+    }
+
+    private Vector2Int[][] Tower() =>
+        [.. Enumerable.Range(0, _engine.GenerationCount).Select(_engine.LiveCells)];
+
     private void Stroke(params Vector2Int[] cells)
     {
         _editor.BeginStroke(cells[0]);

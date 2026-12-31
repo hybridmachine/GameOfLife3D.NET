@@ -27,6 +27,8 @@ public sealed class EditingController
     private Vector2Int? _strokeCell;
     private bool[,]? _beforeStroke;
     private bool _strokeAlive;
+    // The drawing that cinematic mode interrupted.
+    private (bool[,] Cells, int GenerationCount, List<bool[,]> History)? _setAside;
 
     public bool IsActive { get; private set; }
     /// <summary>The number of generations the tower regrows to after an edit.</summary>
@@ -92,6 +94,39 @@ public sealed class EditingController
         if (Grow(Timeout.InfiniteTimeSpan))
             OnTowerChanged?.Invoke();
         IsActive = false;
+    }
+
+    /// <summary>
+    /// Closes the pad and keeps the user's drawing, if there is one, while
+    /// cinematic mode loads its own patterns.
+    /// </summary>
+    public void SetDrawingAside()
+    {
+        Deactivate();
+        ForgetHistoryIfReplaced();
+        _setAside = _history.Count > 0
+            ? (_lastSeen!, _engine.GenerationCount, [.. _history])
+            : null;
+    }
+
+    /// <summary>
+    /// Puts back the drawing that was set aside, computed under the current
+    /// rule, and its undo history. Returns false, changing nothing, if there
+    /// was none.
+    /// </summary>
+    public bool RestoreDrawing()
+    {
+        if (_setAside is not { } drawing) return false;
+        _setAside = null;
+
+        _engine.InitializeFromPattern(drawing.Cells);
+        _engine.ComputeGenerations(drawing.GenerationCount);
+        _renderer.InvalidateState();
+
+        _lastSeen = drawing.Cells;
+        _history.Clear();
+        _history.AddRange(drawing.History);
+        return true;
     }
 
     /// <summary>
