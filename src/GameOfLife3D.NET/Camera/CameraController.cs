@@ -23,7 +23,6 @@ public sealed class CameraController
     private const float MaxKeyFrameDelta = 0.1f;
 
     private bool _autoOrbitEnabled = true;
-    public bool IsAutoOrbitEnabled => _autoOrbitEnabled;
 
     // Input state
     private readonly HashSet<Key> _keysDown = new();
