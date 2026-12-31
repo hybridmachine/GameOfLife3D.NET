@@ -117,15 +117,16 @@ public sealed class EditingController
 
     /// <summary>
     /// Closes the pad and keeps the user's drawing, if there is one, while
-    /// cinematic mode loads its own patterns.
+    /// cinematic mode loads its own patterns. Unlike <see cref="Deactivate"/>,
+    /// this leaves the tower unfinished, since it is about to be replaced.
     /// </summary>
     public void SetDrawingAside()
     {
-        Deactivate();
+        EndStroke();
         ForgetHistoryIfReplaced();
-        _setAside = _isDrawing
-            ? (_lastSeen!, _engine.GenerationCount, [.. _history])
-            : null;
+        int height = IsActive ? Math.Max(TargetHeight, _engine.GenerationCount) : _engine.GenerationCount;
+        IsActive = false;
+        _setAside = _isDrawing ? (_lastSeen!, height, [.. _history]) : null;
     }
 
     /// <summary>
@@ -246,7 +247,7 @@ public sealed class EditingController
     private void PaintLine(Vector2Int from, Vector2Int to)
     {
         int size = _engine.GridSize;
-        ApplyEdits(Line(from, to)
+        ApplyEdits(Line(from, to, -BrushSize, size + BrushSize)
             .SelectMany(cell => BrushCells(cell, size))
             .Select(cell => (cell.X, cell.Y, _strokeAlive)));
     }
@@ -340,20 +341,33 @@ public sealed class EditingController
             MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(grid), grid.Length);
     }
 
-    /// <summary>Bresenham's line, including both ends.</summary>
-    private static IEnumerable<Vector2Int> Line(Vector2Int from, Vector2Int to)
+    /// <summary>
+    /// The cells of a line without gaps, including both ends. Skips cells whose
+    /// coordinate on the line's longer axis is outside min to max, so a cursor
+    /// far off the grid costs nothing.
+    /// </summary>
+    private static IEnumerable<Vector2Int> Line(Vector2Int from, Vector2Int to, int min, int max)
     {
-        int dx = Math.Abs(to.X - from.X), dy = -Math.Abs(to.Y - from.Y);
-        int stepX = Math.Sign(to.X - from.X), stepY = Math.Sign(to.Y - from.Y);
-        int x = from.X, y = from.Y, error = dx + dy;
-        while (true)
+        // Differences between ints don't always fit in one.
+        long dx = (long)to.X - from.X, dy = (long)to.Y - from.Y;
+        long steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        if (steps == 0)
         {
-            yield return new Vector2Int(x, y);
-            if (x == to.X && y == to.Y) yield break;
+            yield return from;
+            yield break;
+        }
 
-            int doubled = 2 * error;
-            if (doubled >= dy) { error += dy; x += stepX; }
-            if (doubled <= dx) { error += dx; y += stepY; }
+        // One cell per step along the longer axis.
+        var (start, direction) = Math.Abs(dx) == steps ? (from.X, Math.Sign(dx)) : (from.Y, Math.Sign(dy));
+        long toMin = ((long)min - start) * direction, toMax = ((long)max - start) * direction;
+        long first = Math.Max(0, Math.Min(toMin, toMax));
+        long last = Math.Min(steps, Math.Max(toMin, toMax));
+        for (long i = first; i <= last; i++)
+        {
+            double progress = (double)i / steps;
+            yield return new Vector2Int(
+                (int)(from.X + (long)Math.Round(dx * progress)),
+                (int)(from.Y + (long)Math.Round(dy * progress)));
         }
     }
 

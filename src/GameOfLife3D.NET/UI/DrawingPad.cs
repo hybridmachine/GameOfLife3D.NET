@@ -217,26 +217,28 @@ public sealed class DrawingPad : IDisposable
     /// <summary>Uses the canvas button, which must be the last item.</summary>
     private void HandleInput(Vector2 cursor, float canvasSize)
     {
+        // Without a cursor position, a stroke waits where it was.
+        bool hasCursor = ImGui.IsMousePosValid();
         var cell = _view.CellAt(cursor);
         if (ImGui.IsItemActivated() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
-            if (cell.X >= 0 && cell.X < _engine.GridSize && cell.Y >= 0 && cell.Y < _engine.GridSize)
+            if (hasCursor && cell.X >= 0 && cell.X < _engine.GridSize && cell.Y >= 0 && cell.Y < _engine.GridSize)
                 _editor.BeginStroke(cell);
         }
-        else if (_editor.IsStrokeActive)
+        else if (hasCursor)
         {
             // Also on release, so the end of a fast stroke isn't lost.
             _editor.ContinueStroke(cell);
-            if (!ImGui.IsItemActive())
-                _editor.EndStroke();
         }
+        if (_editor.IsStrokeActive && !ImGui.IsItemActive())
+            _editor.EndStroke();
 
         if (_editor.IsStrokeActive) return;
 
         var io = ImGui.GetIO();
         if (ImGui.IsItemActive() && ImGui.IsMouseDown(ImGuiMouseButton.Right))
             _view.Pan(io.MouseDelta / canvasSize);
-        if (ImGui.IsItemHovered() && io.MouseWheel != 0)
+        if (hasCursor && ImGui.IsItemHovered() && io.MouseWheel != 0)
             _view.ZoomAt(cursor, io.MouseWheel);
     }
 

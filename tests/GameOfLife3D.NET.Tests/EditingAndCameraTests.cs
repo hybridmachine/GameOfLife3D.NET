@@ -142,6 +142,44 @@ public class EditingTests
         Assert.Equal(6, _engine.LiveCells(0).Length);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void A_line_from_far_off_the_grid_to_far_off_the_other_side_crosses_it(int brushSize)
+    {
+        _editor.BrushSize = brushSize;
+
+        Stroke(new(int.MinValue, 10), new(int.MaxValue, 10));
+
+        Assert.Equal(GridSize * brushSize, _engine.LiveCells(0).Length);
+    }
+
+    [Theory]
+    [InlineData(int.MinValue, 30, 11)]
+    [InlineData(int.MaxValue, 30, 40)]
+    [InlineData(10, int.MinValue, 31)]
+    [InlineData(10, int.MaxValue, 20)]
+    [InlineData(int.MinValue, int.MinValue, 11)]
+    public void Strokes_can_go_as_far_off_the_grid_as_possible_and_come_back(int x, int y, int expected)
+    {
+        Stroke(new(10, 30), new(x, y), new(10, 30));
+
+        Assert.Equal(expected, _engine.LiveCells(0).Length);
+    }
+
+    [Fact]
+    public void A_brush_centered_just_off_the_grid_still_paints_its_edge()
+    {
+        _editor.BrushSize = 10; // covers 4 cells before its center and 5 after
+
+        Stroke(new(-5, 20), new(-5, 20_000));
+        Assert.Equal(GridSize - 16, _engine.LiveCells(0).Length);
+
+        _editor.Clear();
+        Stroke(new(GridSize + 3, 20), new(GridSize + 3, -20_000));
+        Assert.Equal(26, _engine.LiveCells(0).Length);
+    }
+
     [Fact]
     public void Painting_what_is_already_there_keeps_the_tower()
     {
@@ -320,6 +358,7 @@ public class EditingTests
 
         _editor.SetDrawingAside();
         Assert.False(_editor.IsActive);
+        _engine.ComputeGenerations(60);
         var tower = Tower();
         PlayShow();
         _engine.SetRule("highlife");
@@ -329,6 +368,26 @@ public class EditingTests
         Assert.Equal(60, _engine.GenerationCount);
         Assert.Equal(drawing, _engine.LiveCells(0));
         Assert.Equal(tower, Tower());
+    }
+
+    [Fact]
+    public void A_show_does_not_wait_for_a_tower_it_is_about_to_replace()
+    {
+        _engine.ComputeGenerations(60);
+        _editor.Update(TimeSpan.Zero); // raises the height to 60
+        _editor.BeginStroke(new(5, 5));
+        _editor.ContinueStroke(new(9, 5));
+
+        _editor.SetDrawingAside();
+
+        Assert.Equal(1, _engine.GenerationCount);
+        Assert.False(_editor.IsActive);
+        PlayShow();
+        Assert.True(_editor.RestoreDrawing());
+        Assert.Equal(60, _engine.GenerationCount);
+        _editor.Activate();
+        _editor.Undo(); // the interrupted stroke is one step
+        Assert.Empty(_engine.LiveCells(0));
     }
 
     [Fact]
