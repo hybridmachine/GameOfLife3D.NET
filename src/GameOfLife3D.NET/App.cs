@@ -172,6 +172,7 @@ public sealed class App : IDisposable
         // Initialize UI
         _ui = new ImGuiUI(_engine, _renderer, _camera, _patternLoader, _patternLibrary, _editController);
         _ui.SyncDisplayRange();
+        _editController.OnPatternEdited = _ui.SyncDisplayRange;
         _ui.OnScreenshotRequested = TakeScreenshot;
         _ui.OnExitRequested = () => _exitRequested = true;
         _ui.OnCinematicToggleRequested = ToggleCinematicMode;

@@ -6,10 +6,6 @@ namespace GameOfLife3D.NET.Rendering;
 
 public sealed class Renderer3D : IDisposable
 {
-    // Above this instance count we skip the reflection pass and render the
-    // floor as flat tinted water. Matches InstancedCellRenderer's beveled-cube
-    // cutoff so the visual fidelity drop happens at one consistent threshold.
-
     private readonly GL _gl;
     private ShaderProgram? _cubeShader;
     private ShaderProgram? _pbrShader;

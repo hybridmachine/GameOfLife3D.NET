@@ -23,6 +23,12 @@ public sealed class EditingController
 
     public bool IsActive { get; private set; }
     public int BrushSize { get; set; } = 1;
+    /// <summary>
+    /// Invoked after an edit to generation 0, which drops every computed
+    /// generation after it.
+    /// </summary>
+    public Action? OnPatternEdited { get; set; }
+
     public EditTool CurrentTool { get; set; } = EditTool.Toggle;
 
     public EditingController(GameEngine engine, Renderer3D renderer, GridRayCaster rayCaster, CameraController camera)
@@ -81,14 +87,14 @@ public sealed class EditingController
         if (gen0 == null) return;
 
         int size = _engine.GridSize;
-        var source = (bool[,])gen0.Cells.Clone();
-        var edits = new List<(int X, int Y, bool Alive)>(size * size);
+        var rotated = new bool[size, size];
         for (int x = 0; x < size; x++)
             for (int y = 0; y < size; y++)
-                edits.Add((x, y, source[y, size - 1 - x]));
+                rotated[x, y] = gen0.Cells[y, size - 1 - x];
 
-        _engine.SetCellsInGen0(edits);
+        _engine.InitializeFromPattern(rotated);
         _renderer.InvalidateState();
+        OnPatternEdited?.Invoke();
     }
 
     public void HandleClick(float screenX, float screenY, Matrix4x4 view, Matrix4x4 proj, int viewportW, int viewportH, int gridSize)
@@ -147,6 +153,7 @@ public sealed class EditingController
 
         _engine.SetCellsInGen0(edits);
         _renderer.InvalidateState();
+        OnPatternEdited?.Invoke();
     }
 
     private void UpdatePreview(Vector2Int center, int gridSize)

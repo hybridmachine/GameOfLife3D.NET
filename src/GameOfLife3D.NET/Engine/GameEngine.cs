@@ -66,8 +66,10 @@ public sealed class GameEngine
 
     public void SetCustomRule(int[] birth, int[] survival)
     {
-        _birthRule = new HashSet<int>(birth);
-        _survivalRule = new HashSet<int>(survival);
+        // A cell has 0-8 neighbors; anything else (e.g. from a hand-edited
+        // session) could never match and would only show up in the rule text.
+        _birthRule = birth.Where(n => n is >= 0 and <= 8).ToHashSet();
+        _survivalRule = survival.Where(n => n is >= 0 and <= 8).ToHashSet();
         _currentRuleName = "custom";
     }
 

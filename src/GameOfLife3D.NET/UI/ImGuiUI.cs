@@ -31,7 +31,7 @@ public sealed class ImGuiUI
     private string? _selectedPatternId;
 
     // UI state
-    private int _selectedGridSizeIdx = 1; // 50
+    private int _selectedGridSizeIdx;
     private int _selectedRuleIdx;
     private string _customBirth = "3";
     private string _customSurvival = "23";
@@ -216,6 +216,8 @@ public sealed class ImGuiUI
             if (idx >= 0) _patternCategoryIdx = idx + 1; // +1 for "All" at index 0
         }
 
+        SyncSimulationMenu();
+
         // Sync initial state from render settings
         var settings = renderer.Settings;
         _cellPadding = settings.CellPadding * 100f;
@@ -366,8 +368,7 @@ public sealed class ImGuiUI
         _engine.Clear();
         _engine.SetRule("conway");
         _engine.SetToroidal(true);
-        _selectedRuleIdx = 0;
-        _toroidal = true;
+        SyncSimulationMenu();
 
         var pattern = _patternLoader.GetBuiltInPattern("r-pentomino");
         if (pattern != null)
@@ -2040,7 +2041,7 @@ public sealed class ImGuiUI
     }
 
     /// <summary>Makes the Simulation menu's check marks match the engine.</summary>
-    private void SyncSimulationMenu()
+    public void SyncSimulationMenu()
     {
         _selectedGridSizeIdx = Array.IndexOf(GridSizeValues, _engine.GridSize);
         _selectedRuleIdx = Array.IndexOf(RuleKeys, _engine.RuleName);

@@ -52,6 +52,10 @@ public sealed class FallingCellsPhysics
     // _bucketItems[_bucketStart[b] .. _bucketStart[b + 1]], in ascending order.
     // Z is the innermost axis, so the three buckets along Z are one range.
     private const int MaxGridCells = 1 << 22;
+    private const int MinGridCells = 1 << 12;
+    // Clearing and summing empty buckets costs more than testing a few extra
+    // neighbors, so sparse scenes get fewer, larger buckets.
+    private const int GridCellsPerParticle = 16;
     private int[] _bucketStart = [];
     private int[] _bucketItems = [];
     private int[] _bucketOf = [];
@@ -60,6 +64,7 @@ public sealed class FallingCellsPhysics
     private int _pairCount;
     private int _originX, _originY, _originZ;
     private int _sizeX, _sizeY, _sizeZ;
+    private int _shiftX, _shiftY, _shiftZ; // log2 of the bucket size along each axis
 
     public int Count => _count;
     public int ActiveCount => _activeCount;
@@ -114,8 +119,9 @@ public sealed class FallingCellsPhysics
         }
 
         // When frames are too slow to keep up, drop the backlog rather than
-        // carrying it over, which would pin every later frame at MaxSubsteps.
-        _accumulator = Math.Min(_accumulator, FixedDt);
+        // carrying it over, which would add substeps to later frames.
+        if (_accumulator >= FixedDt)
+            _accumulator = 0f;
     }
 
     private void StepFixed(float dt)
@@ -263,13 +269,16 @@ public sealed class FallingCellsPhysics
         _sizeY = (int)MathF.Floor(max.Y / ContactDist) - _originY + 1;
         _sizeZ = (int)MathF.Floor(max.Z / ContactDist) - _originZ + 1;
 
-        // Bound the grid's memory. GridCoords clamps, so particles beyond a
-        // shortened axis share its last bucket: slower there, never wrong.
-        while ((long)_sizeX * _sizeY * _sizeZ > MaxGridCells)
+        // Bound the bucket count by doubling the bucket size along the longest
+        // axis. Buckets never get smaller than ContactDist, so searching the
+        // adjacent ones still finds every contact.
+        _shiftX = _shiftY = _shiftZ = 0;
+        long budget = Math.Clamp((long)_activeCount * GridCellsPerParticle, MinGridCells, MaxGridCells);
+        while ((long)_sizeX * _sizeY * _sizeZ > budget)
         {
-            if (_sizeY >= _sizeX && _sizeY >= _sizeZ) _sizeY = (_sizeY + 1) / 2;
-            else if (_sizeX >= _sizeZ) _sizeX = (_sizeX + 1) / 2;
-            else _sizeZ = (_sizeZ + 1) / 2;
+            if (_sizeY >= _sizeX && _sizeY >= _sizeZ) { _sizeY = (_sizeY + 1) / 2; _shiftY++; }
+            else if (_sizeX >= _sizeZ) { _sizeX = (_sizeX + 1) / 2; _shiftX++; }
+            else { _sizeZ = (_sizeZ + 1) / 2; _shiftZ++; }
         }
 
         int buckets = _sizeX * _sizeY * _sizeZ;
@@ -306,9 +315,9 @@ public sealed class FallingCellsPhysics
     }
 
     private (int X, int Y, int Z) GridCoords(Vector3 p) => (
-        Math.Clamp((int)MathF.Floor(p.X / ContactDist) - _originX, 0, _sizeX - 1),
-        Math.Clamp((int)MathF.Floor(p.Y / ContactDist) - _originY, 0, _sizeY - 1),
-        Math.Clamp((int)MathF.Floor(p.Z / ContactDist) - _originZ, 0, _sizeZ - 1));
+        ((int)MathF.Floor(p.X / ContactDist) - _originX) >> _shiftX,
+        ((int)MathF.Floor(p.Y / ContactDist) - _originY) >> _shiftY,
+        ((int)MathF.Floor(p.Z / ContactDist) - _originZ) >> _shiftZ);
 
     /// <summary>
     /// Writes current positions (with the original generation index for colour)
