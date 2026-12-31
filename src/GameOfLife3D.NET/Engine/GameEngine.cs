@@ -5,6 +5,8 @@ namespace GameOfLife3D.NET.Engine;
 public sealed class GameEngine
 {
     private const int MaxGenerations = 1000;
+    // Well above the UI's largest grid (200); bounds allocations from session files.
+    private const int MaxImportGridSize = 1000;
 
     private int _gridSize;
     private readonly List<Generation> _generations = new();
@@ -191,18 +193,24 @@ public sealed class GameEngine
 
     public void ImportState(GameState state)
     {
+        // Validate and decode first so a malformed session leaves the engine as it was.
+        if (state.GridSize is < 1 or > MaxImportGridSize)
+            throw new InvalidDataException($"Unsupported grid size: {state.GridSize}.");
+        if (state.Gen0Cells != null && state.Gen0Cells.Length != state.GridSize * state.GridSize)
+            throw new InvalidDataException("Cell data does not match the grid size.");
+        var grid = state.Gen0Cells != null ? DeserializeGrid(state.Gen0Cells, state.GridSize) : null;
+
         _gridSize = state.GridSize;
         _toroidal = state.Toroidal;
 
-        if (state.RuleName != "custom" && RulePresets.All.ContainsKey(state.RuleName))
+        if (state.RuleName is not (null or "custom") && RulePresets.All.ContainsKey(state.RuleName))
             SetRule(state.RuleName);
         else if (state.BirthRule != null && state.SurvivalRule != null)
             SetCustomRule(state.BirthRule, state.SurvivalRule);
 
         _generations.Clear();
-        if (state.Gen0Cells != null)
+        if (grid != null)
         {
-            var grid = DeserializeGrid(state.Gen0Cells, _gridSize);
             AddGeneration(grid);
             if (state.GenerationCount > 1)
                 ComputeGenerations(state.GenerationCount);
@@ -226,6 +234,10 @@ public sealed class GameEngine
         int n = _gridSize;
         var next = new bool[n, n];
         if (n == 0) return next;
+
+        // The spans below bypass array bounds checks, so the shape must match.
+        if (current.GetLength(0) != n || current.GetLength(1) != n)
+            throw new InvalidOperationException("Generation does not match the grid size.");
 
         // Rule lookup indexed by [neighbors + 9 * alive].
         Span<bool> rule = stackalloc bool[18];
